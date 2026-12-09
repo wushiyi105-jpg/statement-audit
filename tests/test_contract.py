@@ -5,12 +5,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fastapi.testclient import TestClient
-from typer.testing import CliRunner
-
 from caibao.domain.engine import CaseValidationError, build_draft, canonical_digest
 from caibao.iface.cli import app
 from caibao.iface.web import app as web_app
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_PATH = ROOT / "examples" / "caibao-case.json"
