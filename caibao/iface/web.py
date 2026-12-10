@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
@@ -125,6 +126,11 @@ def _download(record_id: str, suffix: str) -> Response:
         raise HTTPException(status_code=404, detail="未找到已确认复核单")
     safe_case = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in record["case_id"])[:80]
     filename = f"{safe_case}-复核单.{suffix}"
+    ascii_case = "".join(
+        ch if ch.isascii() and (ch.isalnum() or ch in "-_") else "_"
+        for ch in record["case_id"]
+    )[:80] or "case"
+    ascii_filename = f"{ascii_case}-review.{suffix}"
     if suffix == "json":
         body = json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
         media = "application/json; charset=utf-8"
@@ -134,7 +140,12 @@ def _download(record_id: str, suffix: str) -> Response:
     return Response(
         content=body,
         media_type=media,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{ascii_filename}"; '
+                f"filename*=UTF-8''{quote(filename, safe='')}"
+            )
+        },
     )
 
 

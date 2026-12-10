@@ -90,6 +90,7 @@ def test_web_review_confirm_download_and_history(
     json_download = client.get(saved["json_url"])
     assert json_download.status_code == 200
     assert "confirmed" in json_download.text
+    assert "filename*=UTF-8''" in json_download.headers["content-disposition"]
     md_download = client.get(saved["markdown_url"])
     assert md_download.status_code == 200
     assert "CF001" in md_download.text
