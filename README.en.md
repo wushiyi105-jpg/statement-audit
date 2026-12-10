@@ -1,18 +1,18 @@
-# 财报体检
+# 财报体检 / Financial Health Check
 
-做「检测」而非「推荐买卖」；只出红旗不出评级. This repository is an independent task tool for the "金融/投资" domain, not a generic chat wrapper.
+This repository is an independent task tool for the "finance/investment" domain, not a generic chat wrapper. It detects red flags and never issues a buy/sell rating.
 
 ## Stage
 
-Stage A: original repository skeleton. The runtime model path is not implemented yet. The CLI and Web entry points currently validate input, summarize deterministic facts, and emit a `model_pending` draft only. Stage B will add the real model call, confirmation, persistence, and export.
+Stage B base development: deterministic fact checks, runtime model selection, explicit confirmation, SQLite persistence, and JSON/Markdown export are implemented. Stage C (extended capabilities, full multi-page UI, reliability, and the 85-point self-check) has not started. The same-SHA remote CI result is authoritative.
 
 ## Core model task
 
-> 选择需核实的红旗并关联三表证据，生成按影响排序的风险复核单
+> Select red flags that need verification, link them to three-statement evidence, and produce an impact-ranked review memo.
 
-Formal artifact: 红旗复核单JSON/Markdown
+Formal artifact: red-flag review JSON/Markdown.
 
-The model performs semantic judgement, evidence selection, attribution, routing, or generation. Amounts, ratios, thresholds, and eligibility are computed by code first and cannot be rewritten by the model. Missing model configuration, timeouts, invalid output, and unknown references keep an explicit failure state; they never fabricate success.
+The model selects candidates, judges impact, explains why verification is needed, cites allowed evidence, and proposes review actions. Amounts, ratios, thresholds, and articulation checks are computed by code first and cannot be rewritten by the model. Missing model configuration, timeouts, invalid output, unknown flags, or unknown evidence references fail explicitly and never fabricate a formal result.
 
 ## Quick start
 
@@ -20,9 +20,24 @@ The model performs semantic judgement, evidence selection, attribution, routing,
 python -m venv .venv
 . .venv/bin/activate
 pip install -e ".[dev]"
+
 python -m caibao intake --input examples/caibao-case.json --out draft.json
+
+export LLM_BASE_URL="https://your-endpoint/v1"
+export LLM_MODEL="your-model"
+export LLM_API_KEY="your-key"          # omit for a local endpoint without auth
+python -m caibao review --input examples/caibao-case.json --out review.json
+python -m caibao confirm --review review.json --out-dir artifacts
+
 uvicorn caibao.iface.web:app --reload
 ```
+
+## Boundaries
+
+- Python 3.10+.
+- No real API keys are committed.
+- Tests use an in-process synthetic OpenAI-compatible HTTP endpoint and never call a paid public model.
+- The sample is synthetic and must not be treated as real financial data.
 
 ## Author
 

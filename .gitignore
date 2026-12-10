@@ -3,5 +3,8 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
-data/*.db
+.env
+data/
+artifacts/
 draft.json
+review.json

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "caibao"
-version = "0.1.0"
+version = "0.2.0"
 description = "财报体检：做「检测」而非「推荐买卖」；只出红旗不出评级"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -40,3 +40,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["caibao"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

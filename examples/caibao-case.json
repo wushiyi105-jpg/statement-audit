@@ -1,40 +1,43 @@
 {
   "case_id": "caibao-synthetic-001",
   "title": "财报体检",
-  "context": "合成输入，仅用于建仓与契约测试；正式任务须替换为真实授权数据并标注来源版本。",
+  "context": "合成输入，仅用于开发和合成 HTTP 测试；正式任务须替换为真实授权数据并标注来源版本。",
   "facts": {
     "synthetic": true,
-    "scenario": "合成样例：财报体检；仅用于建仓与契约测试，不代表真实业务记录",
+    "scenario": "合成样例：财报体检；仅用于开发和测试，不代表真实业务记录",
     "reporting_period": "2026Q3",
     "currency": "CNY",
     "statement_lines": [
-      {
-        "item": "营业收入",
-        "value": 1200000,
-        "unit": "CNY"
-      },
-      {
-        "item": "经营现金流",
-        "value": 180000,
-        "unit": "CNY"
-      }
+      {"item": "营业收入", "value": 1200000, "unit": "CNY"},
+      {"item": "营业成本", "value": 828000, "unit": "CNY"},
+      {"item": "净利润", "value": 60000, "unit": "CNY"},
+      {"item": "经营现金流", "value": 36000, "unit": "CNY"},
+      {"item": "总资产", "value": 2400000, "unit": "CNY"},
+      {"item": "总负债", "value": 1728000, "unit": "CNY"},
+      {"item": "所有者权益", "value": 672000, "unit": "CNY"},
+      {"item": "流动资产", "value": 900000, "unit": "CNY"},
+      {"item": "流动负债", "value": 1020000, "unit": "CNY"},
+      {"item": "应收账款", "value": 300000, "unit": "CNY"},
+      {"item": "存货", "value": 260000, "unit": "CNY"}
     ],
     "ratio_table": [
-      {
-        "name": "毛利率",
-        "value": 0.31,
-        "unit": "ratio"
-      }
+      {"name": "毛利率", "value": 0.31, "unit": "ratio"},
+      {"name": "净利率", "value": 0.05, "unit": "ratio"},
+      {"name": "流动比率", "value": 0.88, "unit": "ratio"},
+      {"name": "资产负债率", "value": 0.72, "unit": "ratio"},
+      {"name": "应收账款增速", "value": 0.42, "unit": "ratio"},
+      {"name": "营业收入增速", "value": 0.08, "unit": "ratio"},
+      {"name": "存货增速", "value": 0.35, "unit": "ratio"}
     ]
   },
   "sources": [
     {
       "name": "财报体检合成样例",
       "version": "2026-12-10",
-      "note": "synthetic fixture"
+      "note": "synthetic fixture, not real financial data"
     }
   ],
   "user_preferences": [
-    "待阶段 B 由用户输入补充"
+    "按影响排序；高影响红旗先核实"
   ]
 }

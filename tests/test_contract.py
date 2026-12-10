@@ -1,21 +1,15 @@
-"""Stage-A contract tests for caibao."""
+"""Contract tests for deterministic finance facts in caibao."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 from typing import Any
 
-from fastapi.testclient import TestClient
-from typer.testing import CliRunner
-
+from caibao.domain.analysis import compute_hard_facts
 from caibao.domain.engine import CaseValidationError, build_draft, canonical_digest
-from caibao.iface.cli import app
-from caibao.iface.web import app as web_app
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_PATH = ROOT / "examples" / "caibao-case.json"
-runner = CliRunner()
-client = TestClient(web_app)
 
 
 def sample() -> dict[str, Any]:
@@ -29,10 +23,25 @@ def test_sample_is_synthetic_and_complete() -> None:
     assert case["sources"]
 
 
-def test_draft_is_model_pending_and_keeps_source_refs() -> None:
+def test_hard_facts_are_reproducible_and_rule_based() -> None:
+    first = compute_hard_facts(sample())
+    second = compute_hard_facts(sample())
+    assert first["hard_facts_sha256"] == second["hard_facts_sha256"]
+    flags = {item["flag_id"] for item in first["candidates"]}
+    assert flags == {"CF001", "LIQ001", "LEV001", "AR001", "INV001"}
+    cash = next(item for item in first["candidates"] if item["flag_id"] == "CF001")
+    assert cash["metric"]["value"] == 0.6
+    assert cash["metric"]["threshold"] == "< 0.80"
+    assert set(cash["evidence_refs"]) == {"E3", "E4"}
+    assert all(item["evidence_refs"] for item in first["candidates"])
+
+
+def test_draft_is_facts_ready_and_not_a_model_result() -> None:
     draft = build_draft(sample())
-    assert draft["status"] == "model_pending"
-    assert draft["artifact_kind"] == "红旗复核单JSON/Markdown"
+    assert draft["status"] == "facts_ready"
+    assert "model_run" not in draft
+    assert "model_output" not in draft
+    assert draft["hard_facts"]["candidate_count"] == 5
     assert draft["source_refs"]
     assert len(draft["input_sha256"]) == 64
 
@@ -48,21 +57,16 @@ def test_missing_sources_is_rejected() -> None:
         raise AssertionError("empty sources must be rejected")
 
 
+def test_unbalanced_sheet_produces_hard_flag() -> None:
+    case = sample()
+    for line in case["facts"]["statement_lines"]:
+        if line["item"] == "总资产":
+            line["value"] = 2500000
+    facts = compute_hard_facts(case)
+    balance = next(item for item in facts["candidates"] if item["flag_id"] == "BS001")
+    assert balance["metric"]["value"] == 100000.0
+
+
 def test_digest_is_stable() -> None:
     case = sample()
     assert canonical_digest(case) == canonical_digest(sample())
-
-
-def test_cli_writes_draft(tmp_path: Path) -> None:
-    out = tmp_path / "draft.json"
-    result = runner.invoke(app, ["intake", "--input", str(SAMPLE_PATH), "--out", str(out)])
-    assert result.exit_code == 0, result.output
-    assert json.loads(out.read_text(encoding="utf-8"))["status"] == "model_pending"
-
-
-def test_web_intake_rejects_empty_sources() -> None:
-    case = sample()
-    case["sources"] = []
-    response = client.post("/intake", json=case)
-    assert response.status_code == 422
-    assert "sources" in response.json()["detail"]
