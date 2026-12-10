@@ -31,18 +31,18 @@ jobs:
         run: python -m pip wheel . --no-deps -w dist
       - name: Wheel external install and business smoke
         run: |
-          python -m venv /tmp/caibao-wheel
-          /tmp/caibao-wheel/bin/python -m pip install --upgrade pip
-          /tmp/caibao-wheel/bin/pip install dist/*.whl
-          cp examples/caibao-case.json /tmp/caibao-case.json
+          python -m venv /tmp/statement-audit-wheel
+          /tmp/statement-audit-wheel/bin/python -m pip install --upgrade pip
+          /tmp/statement-audit-wheel/bin/pip install dist/*.whl
+          cp examples/statement-audit-case.json /tmp/statement-audit-case.json
           cd /tmp
-          /tmp/caibao-wheel/bin/caibao intake --input /tmp/caibao-case.json --out /tmp/caibao-wheel-draft.json
-          /tmp/caibao-wheel/bin/python -c "import json; d=json.load(open('/tmp/caibao-wheel-draft.json')); assert d['status']=='facts_ready'; assert d['hard_facts']['candidate_count']==5; print('wheel-cli-ok', d['case_id'])"
-          /tmp/caibao-wheel/bin/python -m uvicorn caibao.iface.web:app --host 127.0.0.1 --port 8765 > /tmp/caibao-wheel-web.log 2>&1 &
+          /tmp/statement-audit-wheel/bin/statement_audit intake --input /tmp/statement-audit-case.json --out /tmp/statement-audit-wheel-draft.json
+          /tmp/statement-audit-wheel/bin/python -c "import json; d=json.load(open('/tmp/statement-audit-wheel-draft.json')); assert d['status']=='facts_ready'; assert d['hard_facts']['candidate_count']==5; print('wheel-cli-ok', d['case_id'])"
+          /tmp/statement-audit-wheel/bin/python -m uvicorn statement_audit.iface.web:app --host 127.0.0.1 --port 8765 > /tmp/statement-audit-wheel-web.log 2>&1 &
           SERVER_PID=$!
           trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
           sleep 2
-          /tmp/caibao-wheel/bin/python -c "import urllib.request; print('wheel-web-ok', urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=10).status)"
+          /tmp/statement-audit-wheel/bin/python -c "import urllib.request; print('wheel-web-ok', urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=10).status)"
       - name: Upload JUnit
         if: always()
         uses: actions/upload-artifact@v4

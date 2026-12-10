@@ -1,4 +1,4 @@
-"""Typer command line for caibao: facts, model review, confirm and show."""
+"""Typer command line for statement_audit: facts, model review, confirm and show."""
 from __future__ import annotations
 
 import json
@@ -8,8 +8,8 @@ from typing import Annotated
 import typer
 from rich.console import Console
 
-from caibao import __version__
-from caibao.domain.engine import (
+from statement_audit import __version__
+from statement_audit.domain.engine import (
     CaseValidationError,
     ModelConfigError,
     ModelOutputError,
@@ -119,9 +119,9 @@ def show(
 @app.command()
 def doctor() -> None:
     """Report package, sample and model configuration without calling the model."""
-    sample = Path(__file__).resolve().parents[2] / "examples" / "caibao-case.json"
+    sample = Path(__file__).resolve().parents[2] / "examples" / "statement-audit-case.json"
     status = model_status()
-    console.print(f"package=caibao version={__version__}")
+    console.print(f"package=statement_audit version={__version__}")
     console.print(f"sample={'ok' if sample.exists() else 'missing'} path={sample}")
     console.print_json(json.dumps(status, ensure_ascii=False))
     if not sample.exists():

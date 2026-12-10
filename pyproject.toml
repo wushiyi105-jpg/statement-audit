@@ -3,8 +3,8 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "caibao"
-version = "0.2.0"
+name = "statement_audit"
+version = "0.3.0"
 description = "财报体检：做「检测」而非「推荐买卖」；只出红旗不出评级"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -26,10 +26,10 @@ dev = [
 ]
 
 [project.scripts]
-caibao = "caibao.iface.cli:app"
+statement_audit = "statement_audit.iface.cli:app"
 
 [tool.hatch.build.targets.wheel]
-packages = ["caibao"]
+packages = ["statement_audit"]
 
 [tool.ruff]
 line-length = 100
@@ -39,7 +39,7 @@ target-version = "py310"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["caibao"]
+known-first-party = ["statement_audit"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

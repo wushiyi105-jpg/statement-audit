@@ -1,4 +1,4 @@
-"""Small SQLite store for confirmed caibao reviews, with idempotent confirmation."""
+"""Small SQLite store for confirmed statement_audit reviews, with idempotent confirmation."""
 from __future__ import annotations
 
 import json
@@ -15,10 +15,10 @@ class StoreError(RuntimeError):
 
 
 def db_path() -> Path:
-    configured = os.getenv("CAIBAO_DB", "").strip()
+    configured = os.getenv("STATEMENT_AUDIT_DB", "").strip()
     if configured:
         return Path(configured).expanduser()
-    return Path.cwd() / "data" / "caibao.db"
+    return Path.cwd() / "data" / "statement_audit.db"
 
 
 def _connect() -> sqlite3.Connection:

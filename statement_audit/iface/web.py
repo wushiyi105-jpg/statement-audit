@@ -1,4 +1,4 @@
-"""FastAPI entry point for caibao: intake, model review, confirm and downloads."""
+"""FastAPI entry point for statement_audit: intake, model review, confirm and downloads."""
 from __future__ import annotations
 
 import json
@@ -10,8 +10,8 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from caibao import __version__
-from caibao.domain.engine import (
+from statement_audit import __version__
+from statement_audit.domain.engine import (
     CaseValidationError,
     ModelConfigError,
     ModelOutputError,
@@ -26,15 +26,15 @@ from caibao.domain.engine import (
     run_model_review,
     write_artifacts,
 )
-from caibao.domain.render import render_markdown
+from statement_audit.domain.render import render_markdown
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
-app = FastAPI(title="caibao 财报体检", version=__version__)
+app = FastAPI(title="statement_audit 财报体检", version=__version__)
 
 
 def _sample_text() -> str:
-    sample = BASE_DIR.parent / "examples" / "caibao-case.json"
+    sample = BASE_DIR.parent / "examples" / "statement-audit-case.json"
     try:
         return sample.read_text(encoding="utf-8")
     except OSError:

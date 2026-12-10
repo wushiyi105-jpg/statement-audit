@@ -26,33 +26,33 @@ python -m venv .venv
 pip install -e ".[dev]"
 
 # 只做硬事实复算，不调用模型
-python -m caibao intake --input examples/caibao-case.json --out draft.json
+python -m statement_audit intake --input examples/statement-audit-case.json --out draft.json
 
 # 运行时模型复核（需 OpenAI 兼容端点）
 export LLM_BASE_URL="https://your-endpoint/v1"
 export LLM_MODEL="your-model"
 export LLM_API_KEY="your-key"          # 本地无鉴权端点可省略
-python -m caibao review --input examples/caibao-case.json --out review.json
+python -m statement_audit review --input examples/statement-audit-case.json --out review.json
 
 # 显式确认后保存并导出
-python -m caibao confirm --review review.json --out-dir artifacts
-python -m caibao show --case-id caibao-synthetic-001
+python -m statement_audit confirm --review review.json --out-dir artifacts
+python -m statement_audit show --case-id statement-audit-synthetic-001
 
-uvicorn caibao.iface.web:app --reload
+uvicorn statement_audit.iface.web:app --reload
 ```
 
 - CLI：`intake` 只产出硬事实；`review` 调用运行时模型并写 `model_reviewed` 文件；`confirm` 重新校验、幂等保存并导出；`show` 回读正式对象。
 - Web：`GET /` 工作台，`POST /api/review` 运行模型，`POST /api/confirm` 确认保存，`GET /api/reviews/{case_id}` 历史，`/download/{id}.json|.md` 下载。
-- 环境变量：`CAIBAO_DB` 指定 SQLite 路径（默认 `./data/caibao.db`）；`CAIBAO_ARTIFACT_DIR` 指定导出目录（默认 `./artifacts`）；`LLM_TIMEOUT` 默认 45 秒。
+- 环境变量：`STATEMENT_AUDIT_DB` 指定 SQLite 路径（默认 `./data/statement_audit.db`）；`STATEMENT_AUDIT_ARTIFACT_DIR` 指定导出目录（默认 `./artifacts`）；`LLM_TIMEOUT` 默认 45 秒。
 
 ## 输入样例
 
-`examples/caibao-case.json` 为合成契约样例，含 11 条报表行、7 条比率和 1 条来源。样例会命中 5 条候选红旗，用于验证模型只选候选、引用证据和按影响排序。请勿把它当作真实业务记录。
+`examples/statement-audit-case.json` 为合成契约样例，含 11 条报表行、7 条比率和 1 条来源。样例会命中 5 条候选红旗，用于验证模型只选候选、引用证据和按影响排序。请勿把它当作真实业务记录。
 
 ## 目录
 
 ```text
-caibao/
+statement_audit/
   domain/       输入校验、硬事实、模型调用、SQLite、Markdown
   iface/        Typer CLI / FastAPI Web
   templates/    Web 工作台

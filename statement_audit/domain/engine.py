@@ -1,4 +1,4 @@
-"""Business orchestration for caibao: facts, model review, confirm, export."""
+"""Business orchestration for statement_audit: facts, model review, confirm, export."""
 from __future__ import annotations
 
 import hashlib
@@ -7,8 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-from caibao.domain.analysis import FactInputError, compute_hard_facts
-from caibao.domain.model import (
+from statement_audit.domain.analysis import FactInputError, compute_hard_facts
+from statement_audit.domain.model import (
     ARTIFACT_KIND,
     MODEL_TASK,
     ModelConfigError,
@@ -18,8 +18,8 @@ from caibao.domain.model import (
     request_model_review,
     validate_model_output,
 )
-from caibao.domain.render import render_markdown
-from caibao.domain.store import StoreError, get_by_case, get_by_id, save_review
+from statement_audit.domain.render import render_markdown
+from statement_audit.domain.store import StoreError, get_by_case, get_by_id, save_review
 
 REQUIRED_FIELDS = ("case_id", "title", "context", "facts", "sources")
 
@@ -198,7 +198,7 @@ def load_document(path: Path) -> dict[str, Any]:
 
 
 def artifact_dir() -> Path:
-    configured = os.getenv("CAIBAO_ARTIFACT_DIR", "").strip()
+    configured = os.getenv("STATEMENT_AUDIT_ARTIFACT_DIR", "").strip()
     if configured:
         return Path(configured).expanduser()
     return Path.cwd() / "artifacts"

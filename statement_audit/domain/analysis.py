@@ -1,4 +1,4 @@
-"""Deterministic financial facts and red-flag candidates for caibao.
+"""Deterministic financial facts and red-flag candidates for statement_audit.
 
 The model may select and explain candidates, but every amount, ratio and
 threshold in a formal review comes from this module and is reproducible.

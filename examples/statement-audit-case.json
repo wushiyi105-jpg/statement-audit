@@ -1,5 +1,5 @@
 {
-  "case_id": "caibao-synthetic-001",
+  "case_id": "statement-audit-synthetic-001",
   "title": "财报体检",
   "context": "合成输入，仅用于开发和合成 HTTP 测试；正式任务须替换为真实授权数据并标注来源版本。",
   "facts": {

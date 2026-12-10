@@ -1,4 +1,4 @@
-"""Runtime OpenAI-compatible model call and formal-output guards for caibao."""
+"""Runtime OpenAI-compatible model call and formal-output guards for statement_audit."""
 from __future__ import annotations
 
 import hashlib
@@ -103,7 +103,7 @@ def _post_json(payload: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "caibao-model-client",
+        "User-Agent": "statement-audit-model-client",
     }
     if cfg["api_key"]:
         headers["Authorization"] = "Bearer " + cfg["api_key"]

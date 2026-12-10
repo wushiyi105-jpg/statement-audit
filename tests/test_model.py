@@ -1,4 +1,4 @@
-"""Model path, guards and no-fake-success tests for caibao."""
+"""Model path, guards and no-fake-success tests for statement_audit."""
 from __future__ import annotations
 
 import json
@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from caibao.domain.engine import (
+from statement_audit.domain.engine import (
     ModelConfigError,
     ModelOutputError,
     ModelTransportError,
@@ -15,10 +15,10 @@ from caibao.domain.engine import (
     get_record,
     run_model_review,
 )
-from caibao.domain.model import model_status
+from statement_audit.domain.model import model_status
 
 ROOT = Path(__file__).resolve().parents[1]
-SAMPLE_PATH = ROOT / "examples" / "caibao-case.json"
+SAMPLE_PATH = ROOT / "examples" / "statement-audit-case.json"
 
 
 def sample() -> dict[str, Any]:
@@ -28,7 +28,7 @@ def sample() -> dict[str, Any]:
 def test_model_review_selects_candidates_and_sorts_by_impact(
     model_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CAIBAO_DB", str(tmp_path / "reviews.db"))
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
     document = run_model_review(sample())
     assert document["status"] == "model_reviewed"
     assert document["model_run"]["model"] == "synthetic-model"
@@ -52,7 +52,7 @@ def test_model_review_selects_candidates_and_sorts_by_impact(
 def test_confirmation_is_idempotent(
     model_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CAIBAO_DB", str(tmp_path / "reviews.db"))
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
     document = run_model_review(sample())
     first, created = confirm_document(document)
     second, created_again = confirm_document(document)
@@ -121,17 +121,17 @@ def test_no_model_config_fails_without_output(
     monkeypatch.delenv("LLM_BASE_URL", raising=False)
     monkeypatch.delenv("LLM_MODEL", raising=False)
     monkeypatch.delenv("LLM_API_KEY", raising=False)
-    monkeypatch.setenv("CAIBAO_DB", str(tmp_path / "reviews.db"))
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
     with pytest.raises(ModelConfigError):
         run_model_review(sample())
-    assert get_record("caibao-synthetic-001") is None
+    assert get_record("statement-audit-synthetic-001") is None
     assert model_status()["configured"] is False
 
 
 def test_tampered_review_is_rejected_on_confirm(
     model_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CAIBAO_DB", str(tmp_path / "reviews.db"))
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
     document = run_model_review(sample())
     document["model_output"]["items"][0]["rationale"] = "确认前被偷偷改过"
     with pytest.raises(ModelOutputError, match="确认前被修改"):

@@ -1,4 +1,4 @@
-"""Shared synthetic model endpoint for caibao tests."""
+"""Shared synthetic model endpoint for statement_audit tests."""
 from __future__ import annotations
 
 import json

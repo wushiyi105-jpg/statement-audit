@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本仓属于 `next40-20261210`，任务 ID `next40-01-caibao-20261210`。
+本仓属于 `next40-20261210`，任务 ID `next40-01-statement-audit-20261210`。
 
 ## 必读
 
@@ -10,8 +10,8 @@
 
 ## 工程入口
 
-- CLI：`python -m caibao intake|review|confirm|show|doctor`
-- Web：`uvicorn caibao.iface.web:app`
+- CLI：`python -m statement_audit intake|review|confirm|show|doctor`
+- Web：`uvicorn statement_audit.iface.web:app`
 - 测试：`pytest -q`
 - 静态检查：`ruff check .`
 

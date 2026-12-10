@@ -21,15 +21,15 @@ python -m venv .venv
 . .venv/bin/activate
 pip install -e ".[dev]"
 
-python -m caibao intake --input examples/caibao-case.json --out draft.json
+python -m statement_audit intake --input examples/statement-audit-case.json --out draft.json
 
 export LLM_BASE_URL="https://your-endpoint/v1"
 export LLM_MODEL="your-model"
 export LLM_API_KEY="your-key"          # omit for a local endpoint without auth
-python -m caibao review --input examples/caibao-case.json --out review.json
-python -m caibao confirm --review review.json --out-dir artifacts
+python -m statement_audit review --input examples/statement-audit-case.json --out review.json
+python -m statement_audit confirm --review review.json --out-dir artifacts
 
-uvicorn caibao.iface.web:app --reload
+uvicorn statement_audit.iface.web:app --reload
 ```
 
 ## Boundaries

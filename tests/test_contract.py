@@ -1,15 +1,15 @@
-"""Contract tests for deterministic finance facts in caibao."""
+"""Contract tests for deterministic finance facts in statement_audit."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 from typing import Any
 
-from caibao.domain.analysis import compute_hard_facts
-from caibao.domain.engine import CaseValidationError, build_draft, canonical_digest
+from statement_audit.domain.analysis import compute_hard_facts
+from statement_audit.domain.engine import CaseValidationError, build_draft, canonical_digest
 
 ROOT = Path(__file__).resolve().parents[1]
-SAMPLE_PATH = ROOT / "examples" / "caibao-case.json"
+SAMPLE_PATH = ROOT / "examples" / "statement-audit-case.json"
 
 
 def sample() -> dict[str, Any]:
@@ -18,7 +18,7 @@ def sample() -> dict[str, Any]:
 
 def test_sample_is_synthetic_and_complete() -> None:
     case = sample()
-    assert case["case_id"] == "caibao-synthetic-001"
+    assert case["case_id"] == "statement-audit-synthetic-001"
     assert case["facts"]["synthetic"] is True
     assert case["sources"]
 
