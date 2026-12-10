@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +99,36 @@ def test_web_review_confirm_download_and_history(
     history = client.get("/api/reviews/caibao-synthetic-001")
     assert history.status_code == 200
     assert history.json()["id"] == saved["id"]
+
+    evidence_dir = ROOT / "test-evidence"
+    evidence_dir.mkdir(exist_ok=True)
+    bundle = {
+        "task_id": "next40-01-caibao-20261210",
+        "request": model_endpoint.last_request,
+        "model_run": document["model_run"],
+        "source_refs": document["source_refs"],
+        "selected": [
+            {
+                "flag_id": item["flag_id"],
+                "impact": item["impact"],
+                "metric": item["metric"],
+                "evidence_refs": [e["ref"] for e in item["evidence"]],
+            }
+            for item in document["review"]["items"]
+        ],
+        "model_output_sha256": document["model_run"]["output_sha256"],
+        "formal_object_id": saved["id"],
+        "formal_object_status": saved["review"]["status"],
+        "formal_object_sha256": sha256(
+            json.dumps(saved["review"], ensure_ascii=False, sort_keys=True).encode()
+        ).hexdigest(),
+        "download_json_sha256": sha256(json_download.content).hexdigest(),
+        "download_markdown_sha256": sha256(md_download.content).hexdigest(),
+    }
+    (evidence_dir / "caibao-synthetic-http.json").write_text(
+        json.dumps(bundle, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
 
 
 def test_web_review_without_model_returns_503(

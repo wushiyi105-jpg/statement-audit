@@ -6,5 +6,6 @@ __pycache__/
 .env
 data/
 artifacts/
+test-evidence/
 draft.json
 review.json
