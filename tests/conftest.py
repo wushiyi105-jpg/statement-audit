@@ -146,6 +146,17 @@ class SyntheticModelServer(ThreadingHTTPServer):
     forced_status: int
     last_request: dict[str, Any]
 
+    @property
+    def content(self) -> str:
+        """单轮测试用：读当前待返回内容。"""
+        return self.contents[-1]
+
+    @content.setter
+    def content(self, value: str) -> None:
+        """单轮测试用：替换内容并重置计数，等价于「下一次请求返回该内容」。"""
+        self.contents = [value]
+        self.calls = 0
+
 
 def _start_server(
     monkeypatch: pytest.MonkeyPatch, contents: list[str]

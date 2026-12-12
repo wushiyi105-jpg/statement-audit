@@ -11,7 +11,11 @@ from conftest import agent_final_output, agent_turns
 from fastapi.testclient import TestClient
 
 from statement_audit.domain.analysis import compute_hard_facts
-from statement_audit.domain.engine import confirm_document, run_agent_review
+from statement_audit.domain.engine import (
+    confirm_document,
+    run_agent_review,
+    write_artifacts,
+)
 from statement_audit.domain.model import ModelConfigError, ModelTransportError
 from statement_audit.domain.plan import (
     PlanError,
@@ -151,7 +155,7 @@ def test_agent_http_end_to_end_confirm_and_export(
 
     record, created = confirm_document(document)
     assert created is True
-    md = tmp_path / "artifacts" / "statement-audit-synthetic-001-复核单.md"
+    _json_path, md = write_artifacts(record, tmp_path / "artifacts")
     text = md.read_text(encoding="utf-8")
     assert "处置建议" in text
     assert "执行轨迹" in text
