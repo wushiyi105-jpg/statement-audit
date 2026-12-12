@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}财报体检 · 红旗复核工作台{% endblock %}
+{% block content %}
+<section class="hero">
+  <div>
+    <h1>把财报里“觉得不对劲”的地方，变成能交给会计核对的清单。</h1>
+    <p class="lede">
+      面向做尽调、代账复核和投前检查的财务人员：导入一份报表数据，程序先复算勾稽、比率和阈值，
+      再由你配置的模型判断哪些红旗需要核实、解释为什么、生成处置建议，并在受控工具循环里读取复算结果后再收敛。
+    </p>
+    <p class="section-note">只做检测，不做推荐买卖；只出红旗，不出评级。</p>
+    <div class="actions">
+      <a class="btn" href="/app/assistant">用样例跑一次复核</a>
+      <a class="btn secondary" href="/app">进入工作台</a>
+    </div>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">样例实跑口径</h2>
+    {% if sample_draft %}
+      <div class="kpis">
+        <div>
+          <div class="metric">{{ sample_draft.hard_facts.candidate_count }}</div>
+          <div class="metric-label">规则命中红旗候选</div>
+        </div>
+        <div>
+          <div class="metric">{{ sample_draft.hard_facts.evidence | length }}</div>
+          <div class="metric-label">可回溯证据行</div>
+        </div>
+        <div>
+          <div class="metric">{{ sample_draft.hard_facts.checks | length }}</div>
+          <div class="metric-label">复算检查项</div>
+        </div>
+      </div>
+      <p class="hint" style="margin-top:12px">
+        报告期 {{ sample_draft.hard_facts.reporting_period }} · 币种 {{ sample_draft.hard_facts.currency }} ·
+        样例编号 {{ sample_draft.case_id }}。以上为合成数据，仅用于开发与演示。
+      </p>
+    {% else %}
+      <div class="empty">样例文件不可用，请先检查 examples 目录。</div>
+    {% endif %}
+  </div>
+</section>
+
+<h2>一次任务串起四件事</h2>
+<div class="grid cols-3">
+  <div class="card">
+    <h3>判断</h3>
+    <p>模型只从规则候选里选择需要核实的红旗，给出 1-5 影响等级；不能新增编号，不能改金额。</p>
+  </div>
+  <div class="card">
+    <h3>解释</h3>
+    <p>每条红旗写明为什么这样判断、引用哪几行证据、还缺什么资料；解释与最终复核单逐条对应。</p>
+  </div>
+  <div class="card">
+    <h3>生成</h3>
+    <p>生成可编辑、可导出的处置建议正文，逐条对应红旗，说明先做什么、找谁核对、异常怎么办。</p>
+  </div>
+  <div class="card">
+    <h3>规划</h3>
+    <p>模型先读案例资料缺口，再查红旗明细、复算检查和默认影响顺序；工具报错时按返回值改选，不让模型编造。</p>
+  </div>
+</div>
+
+<h2>最近确认的复核单</h2>
+{% if recent %}
+<table>
+  <thead><tr><th>案例</th><th>状态</th><th>红旗</th><th>确认时间</th><th></th></tr></thead>
+  <tbody>
+  {% for item in recent %}
+    <tr>
+      <td>{{ item.case_id }}</td>
+      <td><span class="badge ok">{{ item.status }}</span></td>
+      <td class="num">{{ item.review.selected_count }}</td>
+      <td>{{ item.confirmed_at | local_time }}</td>
+      <td><a href="/app/cases/{{ item.id }}">打开</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">还没有已确认复核单。用样例跑一次后，这里会出现可回访记录。</div>
+{% endif %}
+
+<h2>它不适合做什么</h2>
+<div class="card">
+  <p>不做评级、不给买卖建议、不替代审计程序；数据不完整时只标待核实，不替用户补数。模型未配置或输出不合法时直接失败，不生成假结果。</p>
+</div>
+{% endblock %}

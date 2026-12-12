@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}模型接入 · 财报体检{% endblock %}
+{% block content %}
+<h1>接入你自己的模型</h1>
+<p class="lede">
+  当前支持 OpenAI 兼容的 Chat Completions 协议（JSON 输出）。填写后只保存配置，不会自动联网；
+  只有你点「测试连接」或运行复核任务时，才会用这份配置发起请求。
+</p>
+
+<div class="grid cols-2">
+  <div class="card">
+    <h2 style="margin-top:0">当前状态</h2>
+    <div id="settings-status" class="status {{ 'ok' if settings.configured else 'warn' }}">
+      {% if settings.configured %}
+        已保存配置 · 来源 {{ settings.source }} · 模型 {{ settings.model }} · Key {{ settings.api_key_masked }}
+      {% else %}
+        未配置模型。未配置时只能使用「复算硬事实」，四能力复核会返回 503。
+      {% endif %}
+    </div>
+    <p class="hint">「已保存」不等于「已验证」；连接测试结果单独显示。</p>
+    <table>
+      <tbody>
+        <tr><th style="width:120px">接入地址</th><td>{{ settings.base_url or '—' }}</td></tr>
+        <tr><th>模型名</th><td>{{ settings.model or '—' }}</td></tr>
+        <tr><th>Key</th><td>{{ settings.api_key_masked or '—' }}</td></tr>
+        <tr><th>更新时间</th><td>{{ settings.updated_at | local_time }}</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">填写配置</h2>
+    <div class="field">
+      <label for="base-url">API Base URL</label>
+      <input id="base-url" type="url" placeholder="https://your-endpoint/v1" value="{{ settings.base_url or '' }}">
+    </div>
+    <div class="field">
+      <label for="model-name">模型名</label>
+      <input id="model-name" type="text" placeholder="your-model" value="{{ settings.model or '' }}">
+    </div>
+    <div class="field">
+      <label for="api-key">API Key（留空表示不修改已保存的 Key）</label>
+      <input id="api-key" type="password" autocomplete="new-password" placeholder="sk-...">
+      <span class="hint">Key 只保存在本机 SQLite，由本机口令派生密钥混淆；接口只返回掩码，不写入日志和导出物。</span>
+    </div>
+    <div class="actions">
+      <button class="btn" id="btn-save" type="button">保存配置</button>
+      <button class="btn secondary" id="btn-test" type="button">测试连接</button>
+      <button class="btn secondary" id="btn-clear-key" type="button">删除 Key</button>
+      <button class="btn secondary" id="btn-delete" type="button">移除配置</button>
+    </div>
+    <div id="settings-msg" class="status" hidden></div>
+  </div>
+</div>
+
+<h2>使用边界</h2>
+<div class="card">
+  <ul>
+    <li>不把 Key 写进源码、提示词、浏览器本地存储、日志或导出文件。</li>
+    <li>请求从服务端发出，发往你填写的地址；不经过本产品的任何中转。</li>
+    <li>模型返回的数字不会被直接采纳：金额、比率、阈值以规则复算为准，非法引用会被门禁拒绝。</li>
+    <li>团队或共享机器部署时，请改用服务端密钥管理，不要把个人 Key 存在共享目录。</li>
+  </ul>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/settings.js"></script>{% endblock %}

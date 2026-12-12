@@ -108,3 +108,14 @@ def list_by_case(case_id: str) -> list[dict[str, Any]]:
             (case_id,),
         ).fetchall()
     return [json.loads(row["record_json"]) for row in rows]
+
+
+def list_recent(limit: int = 20) -> list[dict[str, Any]]:
+    """Latest confirmed reviews, newest first, for the workbench list page."""
+    capped = max(1, min(int(limit), 100))
+    with _connect() as connection:
+        rows = connection.execute(
+            "SELECT record_json FROM reviews ORDER BY created_at DESC LIMIT ?",
+            (capped,),
+        ).fetchall()
+    return [json.loads(row["record_json"]) for row in rows]

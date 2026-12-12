@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}帮助与数据说明 · 财报体检{% endblock %}
+{% block content %}
+<h1>帮助与数据说明</h1>
+
+<h2>三步开始</h2>
+<div class="grid cols-3">
+  <div class="card">
+    <h3>1. 接入模型</h3>
+    <p>到 <a href="/app/settings/ai">模型设置</a> 填写 OpenAI 兼容地址、模型名与 Key，再点一次「测试连接」。</p>
+  </div>
+  <div class="card">
+    <h3>2. 跑样例</h3>
+    <p>打开 <a href="/app/assistant">AI 助手</a>，样例已预填；点「复算硬事实」看规则结果，点「四能力复核」跑完整任务。</p>
+  </div>
+  <div class="card">
+    <h3>3. 确认与回访</h3>
+    <p>核对摘要与逐条红旗后确认保存；正式复核单会出现在 <a href="/app/cases">复核单列表</a>，可导出 Markdown/JSON。</p>
+  </div>
+</div>
+
+<h2>失败了怎么找回</h2>
+<div class="card">
+  <table>
+    <tbody>
+      <tr><th style="width:180px">503 模型未配置</th><td>到模型设置填写地址与模型名，或设置环境变量 <code>LLM_BASE_URL</code> / <code>LLM_MODEL</code>。仍可用「复算硬事实」。</td></tr>
+      <tr><th>502 端点失败</th><td>检查地址、网络、Key 与限流；输入与草稿不会丢失，可稍后重试或改用手工核对。</td></tr>
+      <tr><th>422 输出不合法</th><td>模型选了不存在的红旗、引用了未授权证据或解释缺项；换模型或降低温度后重跑，不会保存半成品。</td></tr>
+      <tr><th>确认失败</th><td>运行 JSON 在确认前被改动时会被拒绝（SHA-256 比对）；请重新运行，不要手改文件。</td></tr>
+    </tbody>
+  </table>
+  <p class="hint">以上状态在 CLI 也有对应退出码：输入错误 2、模型问题 3、确认/保存问题 4。</p>
+</div>
+
+<h2>数据保存在哪里</h2>
+<div class="card">
+  <ul>
+    <li>正式复核单存在本机 SQLite（默认 <code>./data/statement_audit.db</code>，可用 <code>STATEMENT_AUDIT_DB</code> 改路径）。</li>
+    <li>导出文件写到 <code>STATEMENT_AUDIT_ARTIFACT_DIR</code>（默认 <code>./artifacts</code>）。</li>
+    <li>模型 Key 存在本机 SQLite，由本机口令派生密钥混淆，接口只显示掩码；删除 Key 不会删除已确认复核单。</li>
+    <li>样例为合成数据，报告期、币种、来源名称与版本会写进正式复核单，便于回查。</li>
+  </ul>
+  <p><a href="#">回到顶部</a></p>
+</div>
+
+<h2>已知限制</h2>
+<div class="card">
+  <p>单操作员本机版，没有多账号与团队权限；不做评级、不给买卖建议、不替代审计程序；模型真实效果仍需你用自有 Key 验证。模拟端点通过只证明协议与业务集成，不代表模型质量。</p>
+</div>
+{% endblock %}

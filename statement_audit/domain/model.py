@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -32,8 +34,17 @@ def now_iso() -> str:
 
 
 def _config() -> dict[str, Any]:
-    base_url = os.getenv("LLM_BASE_URL", "").strip()
-    model = os.getenv("LLM_MODEL", "").strip()
+    stored: dict[str, str] | None = None
+    try:
+        from statement_audit.domain.ai_settings import SettingsError, effective_config
+
+        stored = effective_config()
+    except (OSError, sqlite3.Error, SettingsError):
+        stored = None
+    env_base = os.getenv("LLM_BASE_URL", "").strip()
+    env_model = os.getenv("LLM_MODEL", "").strip()
+    base_url = (stored or {}).get("base_url") or env_base
+    model = (stored or {}).get("model") or env_model
     if not base_url or not model:
         raise ModelConfigError("未配置运行时模型：需要 LLM_BASE_URL 与 LLM_MODEL")
     parsed = urlparse(base_url)
@@ -48,7 +59,7 @@ def _config() -> dict[str, Any]:
     return {
         "base_url": base_url.rstrip("/"),
         "model": model,
-        "api_key": os.getenv("LLM_API_KEY", ""),
+        "api_key": (stored or {}).get("api_key") or os.getenv("LLM_API_KEY", ""),
         "timeout": timeout,
         "host": parsed.netloc,
     }
@@ -216,6 +227,58 @@ def validate_model_output(output: Any, hard_facts: dict[str, Any]) -> dict[str, 
         "deferred_flags": sorted(set(candidates) - selected),
         "output_sha256": output_sha,
     }
+
+
+def chat_json(messages: list[dict[str, str]], max_retries: int = 1) -> dict[str, Any]:
+    """One JSON-mode chat turn, with bounded retries on transport failures only."""
+    cfg = _config()
+    payload = {
+        "model": cfg["model"],
+        "temperature": 0,
+        "response_format": {"type": "json_object"},
+        "messages": messages,
+    }
+    request_sha = hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    for attempt in range(max_retries + 1):
+        try:
+            response = _post_json(payload, cfg)
+        except ModelTransportError:
+            if attempt >= max_retries:
+                raise
+            time.sleep(0.4 * (attempt + 1))
+            continue
+        raw = _content(response)
+        try:
+            output = json.loads(_strip_fence(raw))
+        except json.JSONDecodeError as exc:
+            raise ModelOutputError("模型输出不是合法 JSON") from exc
+        if not isinstance(output, dict):
+            raise ModelOutputError("模型输出根必须是 JSON 对象")
+        output["_request_sha256"] = request_sha
+        return output
+    raise ModelTransportError("模型端点不可达：重试次数已用尽")
+
+
+def model_probe() -> dict[str, Any]:
+    """User-initiated connection test; never called automatically on save."""
+    cfg = _config()
+    payload = {
+        "model": cfg["model"],
+        "temperature": 0,
+        "messages": [
+            {"role": "system", "content": "只输出 JSON 对象，不要解释。"},
+            {"role": "user", "content": '返回 {"ok": true, "probe": "statement-audit"}'},
+        ],
+    }
+    response = _post_json(payload, cfg)
+    raw = _content(response)
+    try:
+        reply = json.loads(_strip_fence(raw))
+    except json.JSONDecodeError:
+        reply = {"raw": raw[:200]}
+    return {"ok": True, "model": cfg["model"], "host": cfg["host"], "reply": reply}
 
 
 def request_model_review(hard_facts: dict[str, Any]) -> dict[str, Any]:

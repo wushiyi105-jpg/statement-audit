@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}复核单列表 · 财报体检{% endblock %}
+{% block content %}
+<h1>复核单</h1>
+<p class="lede">所有已确认的红旗复核单。未确认的模型运行不会出现在这里，也不会被当成正式结果。</p>
+
+{% if recent %}
+<table class="stack">
+  <thead>
+    <tr><th>案例编号</th><th>阶段</th><th class="num">选中红旗</th><th class="num">候选</th><th>确认时间</th><th>操作</th></tr>
+  </thead>
+  <tbody>
+  {% for item in recent %}
+    <tr>
+      <td data-label="案例编号"><a href="/app/cases/{{ item.id }}">{{ item.case_id }}</a></td>
+      <td data-label="阶段">{% if item.stage == 'agent' %}<span class="badge ok">四能力复核</span>{% else %}<span class="badge base">单轮模型复核</span>{% endif %}</td>
+      <td class="num" data-label="选中红旗">{{ item.review.selected_count }}</td>
+      <td class="num" data-label="候选">{{ item.review.candidate_count }}</td>
+      <td data-label="确认时间">{{ item.confirmed_at | local_time }}</td>
+      <td data-label="操作"><a href="/download/{{ item.id }}.md">Markdown</a> · <a href="/download/{{ item.id }}.json">JSON</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">
+  <p>还没有已确认复核单。</p>
+  <p><a class="btn" href="/app/assistant">用样例跑一次</a></p>
+</div>
+{% endif %}
+{% endblock %}

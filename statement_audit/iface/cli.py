@@ -14,6 +14,7 @@ from statement_audit.domain.engine import (
     ModelConfigError,
     ModelOutputError,
     ModelTransportError,
+    PlanError,
     StoreError,
     build_draft,
     confirm_document,
@@ -22,6 +23,7 @@ from statement_audit.domain.engine import (
     load_case,
     load_document,
     model_status,
+    run_agent_review,
     run_model_review,
     write_artifacts,
 )
@@ -75,6 +77,33 @@ def review(
     console.print(f"[green]模型复核完成：{out}[/green]")
     console.print(
         f"run_id={document['model_run']['run_id']} model={document['model_run']['model']}"
+    )
+    console.print("尚未正式保存；确认后才会写入复核库。")
+
+
+@app.command()
+def audit(
+    input_path: Annotated[Path, typer.Option("--input", "-i", exists=True, dir_okay=False)],
+    out: Annotated[Path, typer.Option("--out", "-o", dir_okay=False)] = Path("audit.json"),
+) -> None:
+    """四能力复核：判断 → 解释 → 生成 → 规划（受控工具循环）。"""
+    try:
+        document = run_agent_review(load_case(input_path))
+    except (CaseValidationError, json.JSONDecodeError, OSError) as exc:
+        console.print(f"[red]输入无效：{exc}[/red]")
+        raise typer.Exit(2) from exc
+    except ModelConfigError as exc:
+        console.print(f"[red]模型未配置：{exc}[/red]")
+        raise typer.Exit(3) from exc
+    except (ModelTransportError, ModelOutputError, PlanError) as exc:
+        console.print(f"[red]模型执行失败：{exc}[/red]")
+        raise typer.Exit(3) from exc
+    _write_json(out, document)
+    plan = document["plan"]
+    console.print(f"[green]四能力复核完成：{out}[/green]")
+    console.print(
+        f"run_id={document['model_run']['run_id']} "
+        f"steps={plan['step_count']} tool_calls={plan['tool_call_count']}"
     )
     console.print("尚未正式保存；确认后才会写入复核库。")
 

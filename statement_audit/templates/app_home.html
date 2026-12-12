@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}工作台 · 财报体检{% endblock %}
+{% block content %}
+<h1>今日复核台</h1>
+<p class="lede">先看当前该处理的一单，再决定是继续核对、生成处置建议还是导出交给会计。</p>
+
+<div class="kpis">
+  <div class="card">
+    <div class="metric">{{ confirmed }}</div>
+    <div class="metric-label">已确认复核单</div>
+  </div>
+  <div class="card">
+    {% if latest %}
+      <div class="metric">{{ latest.review.selected_count }} / {{ latest.review.candidate_count }}</div>
+      <div class="metric-label">最近一单：选中 / 候选红旗</div>
+    {% else %}
+      <div class="metric">—</div>
+      <div class="metric-label">还没有已确认复核单</div>
+    {% endif %}
+  </div>
+  <div class="card">
+    {% if latest and latest.plan %}
+      <div class="metric">{{ latest.plan.tool_call_count }}</div>
+      <div class="metric-label">最近一单工具调用次数</div>
+    {% else %}
+      <div class="metric">0</div>
+      <div class="metric-label">暂无工具轨迹</div>
+    {% endif %}
+  </div>
+</div>
+
+<h2>当前任务</h2>
+{% if latest %}
+<div class="card">
+  <div style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap">
+    <div>
+      <h3 style="margin-top:0">{{ latest.case_id }}</h3>
+      <p class="section-note">
+        确认于 {{ latest.confirmed_at | local_time }} ·
+        {% if latest.stage == 'agent' %}<span class="badge ok">四能力复核</span>{% else %}<span class="badge base">单轮模型复核</span>{% endif %}
+      </p>
+      <p>{{ latest.review.summary }}</p>
+    </div>
+    <div class="actions" style="margin-top:0">
+      <a class="btn" href="/app/cases/{{ latest.id }}">继续核对这单</a>
+      <a class="btn secondary" href="/download/{{ latest.id }}.md">导出 Markdown</a>
+    </div>
+  </div>
+</div>
+{% else %}
+<div class="empty">
+  <p>还没有已确认复核单。先用样例跑一次，确认后会在这里出现可回访的当前任务。</p>
+  <p><a class="btn" href="/app/assistant">用样例开始</a></p>
+</div>
+{% endif %}
+
+<h2>常用入口</h2>
+<div class="grid cols-3">
+  <div class="card">
+    <h3>跑一份新报表</h3>
+    <p>粘贴或导入案例 JSON，先看规则复算，再让模型判断、解释与生成处置建议。</p>
+    <a href="/app/assistant">打开 AI 助手 →</a>
+  </div>
+  <div class="card">
+    <h3>回访已确认复核单</h3>
+    <p>按案例编号找到历史复核单，查看证据、解释与执行轨迹，重新导出。</p>
+    <a href="/app/cases">打开复核单列表 →</a>
+  </div>
+  <div class="card">
+    <h3>接入自己的模型</h3>
+    <p>填写 OpenAI 兼容的 Base URL、模型名与 Key；保存不等于已验证，测试由你主动发起。</p>
+    <a href="/app/settings/ai">打开模型设置 →</a>
+  </div>
+</div>
+
+<h2>最近记录</h2>
+{% if recent %}
+<table>
+  <thead><tr><th>案例</th><th>阶段</th><th>红旗</th><th>确认时间</th><th></th></tr></thead>
+  <tbody>
+  {% for item in recent %}
+    <tr>
+      <td>{{ item.case_id }}</td>
+      <td>{% if item.stage == 'agent' %}<span class="badge ok">四能力</span>{% else %}<span class="badge base">单轮</span>{% endif %}</td>
+      <td class="num">{{ item.review.selected_count }} / {{ item.review.candidate_count }}</td>
+      <td>{{ item.confirmed_at | local_time }}</td>
+      <td><a href="/app/cases/{{ item.id }}">查看</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">暂无记录。</div>
+{% endif %}
+{% endblock %}

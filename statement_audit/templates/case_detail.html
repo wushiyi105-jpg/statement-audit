@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}{{ record.case_id }} · 红旗复核单{% endblock %}
+{% block content %}
+<p class="section-note"><a href="/app/cases">← 返回复核单列表</a></p>
+<div style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:start">
+  <div>
+    <h1>{{ record.case_id }}</h1>
+    <p class="lede">
+      已确认于 {{ record.confirmed_at | local_time }} ·
+      {% if record.stage == 'agent' %}<span class="badge ok">四能力复核</span>{% else %}<span class="badge base">单轮模型复核</span>{% endif %}
+      · 模型 {{ record.model_run.model }}
+    </p>
+  </div>
+  <div class="actions" style="margin-top:0">
+    <a class="btn" href="/download/{{ record.id }}.md">导出 Markdown</a>
+    <a class="btn secondary" href="/download/{{ record.id }}.json">下载 JSON</a>
+  </div>
+</div>
+
+<h2>复核摘要</h2>
+<div class="card"><p>{{ record.review.summary }}</p></div>
+
+{% if record.narrative %}
+<h2>处置建议（模型生成，可继续修改）</h2>
+<div class="card"><p style="white-space:pre-wrap">{{ record.narrative }}</p></div>
+{% endif %}
+
+<h2>按影响排序的复核项</h2>
+{% for item in record.review['items'] %}
+<div class="card" style="margin-bottom:14px">
+  <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <h3 style="margin:0">{{ loop.index }}. {{ item.title }}</h3>
+    <div>
+      {% if item.severity == '高' %}<span class="badge high">严重度 高</span>
+      {% elif item.severity == '中' %}<span class="badge mid">严重度 中</span>
+      {% else %}<span class="badge ok">严重度 {{ item.severity }}</span>{% endif %}
+      <span class="badge base">影响 {{ item.impact }}/5</span>
+    </div>
+  </div>
+  <table class="kv" style="margin-top:12px">
+    <tbody>
+      <tr><th style="width:130px">红旗编号</th><td>{{ item.flag_id }}</td></tr>
+      <tr><th>硬事实</th><td>{{ item.metric.name }} = {{ item.metric.value }} {{ item.metric.unit }}（阈值 {{ item.metric.threshold }}）</td></tr>
+      <tr><th>模型判断</th><td>{{ item.rationale }}</td></tr>
+      <tr><th>复核动作</th><td>{{ item.action }}</td></tr>
+      {% if explanations.get(item.flag_id) %}
+      <tr><th>为什么这样判断</th><td>{{ explanations[item.flag_id].why }}</td></tr>
+      <tr><th>尚不确定</th><td>{{ explanations[item.flag_id].uncertainty }}</td></tr>
+      {% endif %}
+      <tr><th>证据</th><td>
+        {% for e in item.evidence %}
+          <div><code>{{ e.ref }}</code> {{ e.label }} = {{ e.value }} {{ e.unit }}（{{ e.kind }}）</div>
+        {% endfor %}
+      </td></tr>
+    </tbody>
+  </table>
+</div>
+{% endfor %}
+
+{% if record.review.deferred_flags %}
+<h2>未选择但规则命中的候选</h2>
+<div class="card">
+  <p>{% for flag in record.review.deferred_flags %}<code>{{ flag }}</code> {% endfor %}</p>
+  <p class="section-note">未选择不等于已排除；可修改资料后重跑，或在核对时补充说明。</p>
+</div>
+{% endif %}
+
+{% if record.plan and record.plan.trace %}
+<h2>执行轨迹</h2>
+<ol class="trace">
+  {% for step in record.plan.trace %}
+    {% if step.action == 'tool' %}
+      <li class="{{ 'ok' if step.ok else 'fail' }}">
+        <div><strong>第 {{ step.step }} 步</strong> 调用 <code>{{ step.tool }}</code> · {{ '成功' if step.ok else '失败' }}</div>
+        <div class="meta">参数 {{ step.args }} · 理由 {{ step.reason }}</div>
+        <div class="meta">观察：{{ step.observation }}</div>
+      </li>
+    {% else %}
+      <li class="ok">
+        <div><strong>第 {{ step.step }} 步</strong> 依据工具返回值给出最终复核单</div>
+        <div class="meta">{{ step.reason }}</div>
+      </li>
+    {% endif %}
+  {% endfor %}
+</ol>
+<p class="section-note">停止原因：{{ record.plan.stop_reason }}；工具调用 {{ record.plan.tool_call_count }} 次。</p>
+{% endif %}
+
+<h2>来源与版本</h2>
+<div class="card">
+  <table class="kv">
+    <tbody>
+      <tr><th style="width:180px">输入 SHA-256</th><td><code>{{ record.input_sha256 }}</code></td></tr>
+      <tr><th>硬事实 SHA-256</th><td><code>{{ record.hard_facts.hard_facts_sha256 }}</code></td></tr>
+      <tr><th>模型输出 SHA-256</th><td><code>{{ record.model_run.output_sha256 }}</code></td></tr>
+      <tr><th>报告／币种</th><td>{{ record.hard_facts.reporting_period }} · {{ record.hard_facts.currency }}</td></tr>
+      <tr><th>来源</th><td>{% for s in record.source_refs %}{{ s.name }}（{{ s.version }}）{% if not loop.last %}；{% endif %}{% endfor %}</td></tr>
+    </tbody>
+  </table>
+</div>
+<p class="section-note">{{ record.notice }}</p>
+{% endblock %}

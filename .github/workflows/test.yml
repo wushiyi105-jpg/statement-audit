@@ -25,8 +25,25 @@ jobs:
           pip install -e ".[dev]"
       - name: Lint
         run: ruff check .
+      - name: Compile
+        run: python -m compileall -q statement_audit tests
       - name: Test
         run: pytest -q --junitxml=junit.xml
+      - name: Verify synthetic evidence
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          p = pathlib.Path("test-evidence/statement-audit-agent.json")
+          assert p.exists(), "missing synthetic evidence"
+          data = json.loads(p.read_text(encoding="utf-8"))
+          assert data["stage"] == "C"
+          assert len(data["selected"]) >= 3
+          assert data["plan"]["tool_call_count"] >= 1
+          assert data["plan"]["stop_reason"] == "final"
+          assert len(data["narrative_sha256"]) == 64
+          assert len(data["model_output_sha256"]) == 64
+          print("evidence-ok", data["formal_object_id"], data["plan"]["tool_call_count"])
+          PY
       - name: Build wheel
         run: python -m pip wheel . --no-deps -w dist
       - name: Wheel external install and business smoke

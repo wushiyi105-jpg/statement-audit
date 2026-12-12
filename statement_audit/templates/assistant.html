@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}AI 助手 · 财报体检{% endblock %}
+{% block content %}
+<h1>AI 助手：跑一份红旗复核</h1>
+<p class="lede">
+  助手和你使用同一个业务表单。先「复算硬事实」只跑规则；「四能力复核」会让配置的模型在受控工具循环里判断、解释、生成处置建议。
+  结果先以草稿形式返回，必须由你确认才会写入复核库。
+</p>
+
+<div class="grid cols-2">
+  <div class="card">
+    <h2 style="margin-top:0">1. 案例数据</h2>
+    <div class="field">
+      <label for="case-json">案例 JSON（合成样例已预填，可替换为你自己的数据）</label>
+      <textarea id="case-json" spellcheck="false">{{ sample_json }}</textarea>
+      <span class="hint">需要 case_id、title、context、facts（报表行与比率）和 sources。金额与比率由规则读取后复算。</span>
+    </div>
+    <div class="actions">
+      <button class="btn secondary" id="btn-intake" type="button">复算硬事实</button>
+      <button class="btn" id="btn-audit" type="button">四能力复核</button>
+    </div>
+    <h3>这次会发送什么</h3>
+    <p class="hint">所选案例的报表行、比率、阈值与候选红旗会发送到你配置的模型端点；不发送本机数据库、Key 或未选中的其他案例。</p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">2. 结果</h2>
+    <div id="status" class="status">尚未运行。可以先复算硬事实，或直接做四能力复核。</div>
+    <div id="result" hidden>
+      <h3>复核摘要</h3>
+      <p id="summary"></p>
+      <div id="metrics" class="kpis"></div>
+      <h3>处置建议</h3>
+      <p id="narrative" style="white-space:pre-wrap"></p>
+      <h3>复核项</h3>
+      <ol id="items"></ol>
+      <h3>工具轨迹</h3>
+      <ol id="trace" class="trace"></ol>
+      <div class="actions">
+        <button class="btn" id="btn-confirm" type="button" hidden>确认并保存正式复核单</button>
+        <a class="btn secondary" id="link-detail" hidden href="#">打开已保存复核单</a>
+      </div>
+    </div>
+    <div id="intake-result" hidden>
+      <h3>规则复算结果</h3>
+      <p id="intake-text"></p>
+    </div>
+  </div>
+</div>
+
+<p class="section-note">
+  未配置模型时「四能力复核」会返回 503，不会产生文件或正式对象；模型超时返回 502，输出不合法返回 422。
+  可以先用「复算硬事实」继续工作，或到 <a href="/app/settings/ai">模型设置</a> 接入自己的模型。
+</p>
+{% endblock %}
+{% block scripts %}<script src="/static/app.js"></script>{% endblock %}

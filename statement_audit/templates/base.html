@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}财报体检{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="/">
+      财报体检
+      <small>红旗复核 · 检测不做推荐</small>
+    </a>
+    <nav class="nav" aria-label="主导航">
+      <a href="/app" {% if active == 'home' %}aria-current="page"{% endif %}>工作台</a>
+      <a href="/app/cases" {% if active == 'cases' %}aria-current="page"{% endif %}>复核单</a>
+      <a href="/app/assistant" {% if active == 'assistant' %}aria-current="page"{% endif %}>AI 助手</a>
+      <a href="/app/settings/ai" {% if active == 'settings' %}aria-current="page"{% endif %}>模型设置</a>
+      <a href="/help" {% if active == 'help' %}aria-current="page"{% endif %}>帮助</a>
+    </nav>
+    {% if model_status.configured %}
+      <span class="model-chip ok">模型已配置 · {{ model_status.model }}</span>
+    {% else %}
+      <span class="model-chip">模型未配置</span>
+    {% endif %}
+  </div>
+</header>
+<main id="main" class="page">
+{% block content %}{% endblock %}
+</main>
+<footer class="footer">
+  <p>财报体检 · {{ version }} · 作者 罗之之 · 15071889700</p>
+  <p>规则复算金额、比率与阈值；模型只做选择、解释、生成与规划。结果不构成投资建议、审计结论或买卖评级。</p>
+  <p><a href="/help">帮助与数据说明</a> · <a href="/app/settings/ai">模型接入</a></p>
+</footer>
+{% block scripts %}{% endblock %}
+</body>
+</html>
