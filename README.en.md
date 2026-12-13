@@ -41,4 +41,4 @@ uvicorn statement_audit.iface.web:app --reload
 
 ## Author
 
-Luo Zhizhi · GitHub @wushiyi105-jpg · 15071889700
+Adrian Sterling · GitHub @wuAdrian Sterling105-jpg · LoretaKlohs@outlook.com

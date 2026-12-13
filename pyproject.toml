@@ -9,7 +9,7 @@ description = "财报体检：做「检测」而非「推荐买卖」；只出�
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "Luo Zhizhi" }]
+authors = [{ name = "Adrian Sterling", email = "LoretaKlohs@outlook.com" }]
 dependencies = [
   "fastapi>=0.115,<1",
   "uvicorn>=0.30,<1",
