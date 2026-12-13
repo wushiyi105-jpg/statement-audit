@@ -10,8 +10,12 @@ import hashlib
 import json
 from typing import Any
 
-from statement_audit.domain.model import ModelOutputError, validate_model_output
-from statement_audit.domain.tools import TOOL_STEP_LIMIT, ToolRegistry
+from statement_audit.domain.model import (
+    ModelOutputError,
+    validate_model_output,
+    validate_text_guard,
+)
+from statement_audit.domain.tools import TOOL_STEP_LIMIT, TOOL_VERSION, ToolRegistry
 
 MAX_STEPS = TOOL_STEP_LIMIT
 NARRATIVE_MIN = 200
@@ -92,7 +96,11 @@ def _sha(value: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def validate_explanations(output: dict[str, Any], selected: list[str]) -> list[dict[str, str]]:
+def validate_explanations(
+    output: dict[str, Any],
+    selected: list[str],
+    hard_facts: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
     explanations = output.get("explanations")
     if not isinstance(explanations, list):
         raise PlanError("explanations 必须是数组")
@@ -113,6 +121,14 @@ def validate_explanations(output: dict[str, Any], selected: list[str]) -> list[d
             UNCERTAINTY_MIN <= len(uncertainty.strip()) <= UNCERTAINTY_MAX
         ):
             raise PlanError(f"{flag_id}.uncertainty 必须是 {UNCERTAINTY_MIN}-{UNCERTAINTY_MAX} 字")
+        if hard_facts is not None:
+            try:
+                validate_text_guard(why.strip(), f"{flag_id}.why", hard_facts)
+                validate_text_guard(
+                    uncertainty.strip(), f"{flag_id}.uncertainty", hard_facts
+                )
+            except ModelOutputError as exc:
+                raise PlanError(str(exc)) from exc
         seen[flag_id] = {"why": why.strip(), "uncertainty": uncertainty.strip()}
     missing = sorted(set(selected) - set(seen))
     if missing:
@@ -120,7 +136,11 @@ def validate_explanations(output: dict[str, Any], selected: list[str]) -> list[d
     return [{"flag_id": flag_id, **seen[flag_id]} for flag_id in selected]
 
 
-def validate_narrative(output: dict[str, Any], selected: list[str]) -> str:
+def validate_narrative(
+    output: dict[str, Any],
+    selected: list[str],
+    hard_facts: dict[str, Any] | None = None,
+) -> str:
     narrative = output.get("narrative")
     if not isinstance(narrative, str):
         raise PlanError("narrative 必须是字符串")
@@ -133,6 +153,11 @@ def validate_narrative(output: dict[str, Any], selected: list[str]) -> str:
     hits = [word for word in FORBIDDEN_ADVICE if word in text]
     if hits:
         raise PlanError("narrative 含投资建议措辞: " + ",".join(hits))
+    if hard_facts is not None:
+        try:
+            validate_text_guard(text, "narrative", hard_facts)
+        except ModelOutputError as exc:
+            raise PlanError(str(exc)) from exc
     return text
 
 
@@ -168,7 +193,7 @@ def run_plan(
                     "step": step,
                     "action": "tool",
                     "tool": tool,
-                    "args": args if isinstance(args, dict) else {"raw": args},
+                    "args": args,
                     "reason": str(output.get("reason") or "")[:240],
                     "ok": result.ok,
                     "observation": observation,
@@ -192,8 +217,8 @@ def run_plan(
         if action == "final":
             validated = validate_model_output(output, hard_facts)
             selected = [item["flag_id"] for item in validated["items"]]
-            explanations = validate_explanations(output, selected)
-            narrative = validate_narrative(output, selected)
+            explanations = validate_explanations(output, selected, hard_facts)
+            narrative = validate_narrative(output, selected, hard_facts)
             tool_steps = [item for item in trace if item["action"] == "tool"]
             if not tool_steps:
                 raise PlanError("final 之前必须先调用至少一次业务工具")
@@ -216,6 +241,16 @@ def run_plan(
                     "observation_sha256": _sha({"selected": selected}),
                 }
             )
+            plan = {
+                "tool_version": TOOL_VERSION,
+                "trace": trace,
+                "step_count": len(trace),
+                "tool_call_count": len(tool_steps),
+                "failed_tool_count": len(failed_tools),
+                "stop_reason": "final",
+                "max_steps": max_steps,
+            }
+            plan["plan_sha256"] = _sha(trace)
             return {
                 "review": {
                     "summary": validated["summary"],
@@ -226,19 +261,93 @@ def run_plan(
                     "output_sha256": validated["output_sha256"],
                 },
                 "narrative": narrative,
-                "plan": {
-                    "trace": trace,
-                    "step_count": len(trace),
-                    "tool_call_count": len(tool_steps),
-                    "failed_tool_count": len(failed_tools),
-                    "stop_reason": "final",
-                    "max_steps": max_steps,
-                },
+                "plan": plan,
                 "raw_output": output,
                 "request_sha256": request_sha,
             }
         raise PlanError(f"第 {step} 步 action 必须是 tool 或 final，实际 {action!r}")
     raise PlanStepLimitError(f"模型在 {max_steps} 步内未收敛，最后一步仍为工具调用")
+
+
+def validate_plan(
+    plan: Any,
+    registry: ToolRegistry,
+    selected: list[str],
+    hard_facts: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Replay every recorded tool call and reconcile all plan counters."""
+    if not isinstance(plan, dict):
+        raise PlanError("plan 必须是对象")
+    trace = plan.get("trace")
+    if not isinstance(trace, list) or not trace:
+        raise PlanError("plan.trace 必须是非空数组")
+    _require(plan.get("tool_version") == TOOL_VERSION, "plan.tool_version 与当前工具版本不一致")
+    _require(plan.get("max_steps") == TOOL_STEP_LIMIT, "plan.max_steps 与工具步数上限不一致")
+    _require(plan.get("stop_reason") == "final", "plan.stop_reason 必须是 final")
+    _require(plan.get("step_count") == len(trace), "plan.step_count 与 trace 不一致")
+    _require(plan.get("plan_sha256") == _sha(trace), "plan 摘要与 trace 不一致")
+
+    tool_steps: list[dict[str, Any]] = []
+    final_steps = 0
+    for index, step in enumerate(trace, start=1):
+        _require(isinstance(step, dict), f"plan.trace[{index - 1}] 必须是对象")
+        _require(step.get("step") == index, f"plan.trace 第 {index} 步序号不连续")
+        action = step.get("action")
+        if action == "tool":
+            tool = step.get("tool")
+            args = step.get("args", {})
+            observation = step.get("observation")
+            _require(isinstance(tool, str) and bool(tool), f"第 {index} 步工具名无效")
+            if hard_facts is not None:
+                reason = step.get("reason", "")
+                _require(isinstance(reason, str), f"第 {index} 步 reason 必须是字符串")
+                try:
+                    validate_text_guard(reason, "plan_reason", hard_facts)
+                except ModelOutputError as exc:
+                    raise PlanError(str(exc)) from exc
+            _require(isinstance(observation, dict), f"第 {index} 步 observation 无效")
+            _require(
+                step.get("observation_sha256") == _sha(observation),
+                f"第 {index} 步 observation_sha256 不一致",
+            )
+            replayed = registry.call(tool, args)
+            expected = replayed.as_dict()
+            _require(
+                observation == expected,
+                f"第 {index} 步工具重放结果与记录不一致",
+            )
+            _require(step.get("ok") is replayed.ok, f"第 {index} 步 ok 与重放结果不一致")
+            tool_steps.append(step)
+        elif action == "final":
+            final_steps += 1
+            _require(index == len(trace), "final 必须是 plan.trace 的最后一步")
+            expected_observation = {"selected": selected}
+            _require(
+                step.get("observation") == expected_observation,
+                "final 观测与所选复核项不一致",
+            )
+            _require(
+                step.get("observation_sha256") == _sha(expected_observation),
+                "final observation_sha256 不一致",
+            )
+        else:
+            raise PlanError(f"第 {index} 步 action 必须是 tool 或 final")
+    _require(final_steps == 1, "plan.trace 必须且只能有一个 final")
+    failed_steps = [step for step in tool_steps if not step.get("ok")]
+    _require(
+        plan.get("tool_call_count") == len(tool_steps),
+        "plan.tool_call_count 与 trace 不一致",
+    )
+    _require(
+        plan.get("failed_tool_count") == len(failed_steps),
+        "plan.failed_tool_count 与 trace 不一致",
+    )
+    return plan
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise PlanError(message)
 
 
 __all__ = [
@@ -249,4 +358,5 @@ __all__ = [
     "system_prompt",
     "validate_explanations",
     "validate_narrative",
+    "validate_plan",
 ]

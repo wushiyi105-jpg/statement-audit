@@ -79,7 +79,50 @@ def agent_final_output() -> dict[str, Any]:
     }
 
 
-def agent_turns() -> list[str]:
+def agent_final_output_b() -> dict[str, Any]:
+    return {
+        "action": "final",
+        "summary": "经营现金流覆盖不足与应收扩张是本次优先核实项，杠杆作为补充检查。",
+        "items": [
+            {
+                "flag_id": "CF001",
+                "impact": 5,
+                "rationale": "经营现金流低于净利润，需核实利润含金量与回款质量。",
+                "action": "取得现金流量表补充资料，核对经营性应收与存货变动。",
+                "evidence_refs": ["E4", "E3"],
+            },
+            {
+                "flag_id": "AR001",
+                "impact": 4,
+                "rationale": "应收增速与营收增速差异较大，需核实收入确认与账龄。",
+                "action": "抽取前五大客户账龄与期后回款记录。",
+                "evidence_refs": ["E16", "E17"],
+            },
+        ],
+        "explanations": [
+            {
+                "flag_id": "CF001",
+                "why": "经营现金流对净利润覆盖不足，先核实利润中的非付现项目与回款节奏。",
+                "uncertainty": "缺少现金流量表补充资料，非付现项目金额仍待核对。",
+            },
+            {
+                "flag_id": "AR001",
+                "why": "应收扩张快于营收，需先判断是信用政策变化还是客户回款延迟。",
+                "uncertainty": "缺少客户级账龄明细，无法判断是否集中于单一客户。",
+            },
+        ],
+        "narrative": (
+            "本单先核对 CF001：经营现金流对净利润覆盖不足，请会计取得现金流量表补充资料，"
+            "逐项核对应收、存货与经营性应付的变动，确认是否存在利润已确认但现金未回笼的情况。"
+            "随后核对 AR001：应收增速高于营收增速，请按客户拉出账龄表，抽前五大客户核对期后回款，"
+            "若发现大额逾期，先补充信用政策与坏账计提依据。两项核对完成后回填本复核单，"
+            "如资料缺失先列待补清单，不先行下结论。"
+            "核对结果由财务负责人复核后归档，所有待补资料需列明责任人与完成期限。"
+        ),
+    }
+
+
+def agent_turns_for(final: dict[str, Any]) -> list[str]:
     return [
         json.dumps(
             {
@@ -99,8 +142,12 @@ def agent_turns() -> list[str]:
             },
             ensure_ascii=False,
         ),
-        json.dumps(agent_final_output(), ensure_ascii=False),
+        json.dumps(final, ensure_ascii=False),
     ]
+
+
+def agent_turns() -> list[str]:
+    return agent_turns_for(agent_final_output())
 
 
 class ModelHandler(BaseHTTPRequestHandler):
@@ -125,6 +172,7 @@ class ModelHandler(BaseHTTPRequestHandler):
             index = min(self.server.calls, len(self.server.contents) - 1)
             content = self.server.contents[index]
             self.server.calls += 1
+            self.server.history.append(self.server.last_request)
         body = json.dumps(
             {"choices": [{"message": {"content": content}}], "usage": {"total_tokens": 7}},
             ensure_ascii=False,
@@ -145,6 +193,7 @@ class SyntheticModelServer(ThreadingHTTPServer):
     lock: threading.Lock
     forced_status: int
     last_request: dict[str, Any]
+    history: list[dict[str, Any]]
 
     @property
     def content(self) -> str:
@@ -167,6 +216,7 @@ def _start_server(
     server.lock = threading.Lock()
     server.forced_status = 200
     server.last_request = {}
+    server.history = []
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     server.thread = thread

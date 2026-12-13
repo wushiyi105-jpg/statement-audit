@@ -1,22 +1,29 @@
 """Stage C tests: four-capability plan, tools, workbench pages and settings."""
 from __future__ import annotations
 
+import copy
 import json
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import agent_final_output, agent_turns
+from conftest import (
+    agent_final_output,
+    agent_final_output_b,
+    agent_turns,
+    agent_turns_for,
+)
 from fastapi.testclient import TestClient
 
 from statement_audit.domain.analysis import compute_hard_facts
 from statement_audit.domain.engine import (
     confirm_document,
+    get_record,
     run_agent_review,
     write_artifacts,
 )
-from statement_audit.domain.model import ModelConfigError, ModelTransportError
+from statement_audit.domain.model import ModelConfigError, ModelOutputError, ModelTransportError
 from statement_audit.domain.plan import (
     PlanError,
     PlanStepLimitError,
@@ -59,6 +66,12 @@ def scripted(turns: list[dict[str, Any]]) -> Any:
 
 def tool_turn(tool: str, **args: str) -> dict[str, Any]:
     return {"action": "tool", "tool": tool, "args": args, "reason": "unit"}
+
+
+def json_digest(value: Any) -> str:
+    return sha256(
+        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def test_plan_runs_tools_then_final() -> None:
@@ -175,6 +188,178 @@ def test_agent_http_end_to_end_confirm_and_export(
         json.dumps(bundle, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+
+
+def test_confirm_rejects_tampered_agent_narrative_and_keeps_store_empty(
+    agent_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
+    document = run_agent_review(sample())
+    tampered = copy.deepcopy(document)
+    tampered["narrative"] = "这是一段未经过模型输出校验的替代正文，不应进入正式复核单。" + (
+        "本单先核对 CF001，再核对 AR001 与 LEV001，最后核对资料缺口。" * 5
+    )
+    with pytest.raises(ModelOutputError, match="narrative"):
+        confirm_document(tampered)
+    assert get_record(document["case_id"]) is None
+
+
+def test_confirm_rejects_rehashed_plan_observation(
+    agent_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
+    document = run_agent_review(sample())
+    tampered = copy.deepcopy(document)
+    trace = tampered["plan"]["trace"]
+    trace[0]["observation"]["data"]["case_id"] = "TAMPERED-CASE"
+    trace[0]["observation_sha256"] = json_digest(trace[0]["observation"])
+    tampered["plan"]["plan_sha256"] = json_digest(trace)
+    tampered["model_run"]["plan_sha256"] = tampered["plan"]["plan_sha256"]
+    with pytest.raises(ModelOutputError, match="重放"):
+        confirm_document(tampered)
+    assert get_record(document["case_id"]) is None
+
+
+def test_confirm_rejects_stage_downgrade(
+    agent_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
+    document = run_agent_review(sample())
+    tampered = copy.deepcopy(document)
+    tampered["stage"] = "base"
+    with pytest.raises(ModelOutputError, match="base"):
+        confirm_document(tampered)
+    assert get_record(document["case_id"]) is None
+
+
+def test_confirm_rejects_unsupported_financial_number(
+    agent_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
+    document = run_agent_review(sample())
+    tampered = copy.deepcopy(document)
+    tampered["model_output"]["summary"] = "经营现金流覆盖率为 0.55，需要核实。"
+    with pytest.raises(ModelOutputError, match="0.55"):
+        confirm_document(tampered)
+    assert get_record(document["case_id"]) is None
+
+
+def test_stage_c_two_outputs_and_recovery_evidence(
+    agent_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = sample()
+    out = ROOT / "test-evidence" / "stage-c"
+    out.mkdir(parents=True, exist_ok=True)
+    agent_endpoint.contents = agent_turns_for(agent_final_output()) + agent_turns_for(
+        agent_final_output_b()
+    )
+    agent_endpoint.calls = 0
+    agent_endpoint.history = []
+
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "a.db"))
+    doc_a = run_agent_review(case)
+    requests_a = list(agent_endpoint.history[:3])
+    record_a, created_a = confirm_document(doc_a)
+    assert created_a is True
+
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "b.db"))
+    doc_b = run_agent_review(case)
+    requests_b = list(agent_endpoint.history[3:])
+    record_b, created_b = confirm_document(doc_b)
+    assert created_b is True
+    assert doc_a["input_sha256"] == doc_b["input_sha256"]
+    assert doc_a["model_run"]["output_sha256"] != doc_b["model_run"]["output_sha256"]
+    assert record_a["id"] != record_b["id"]
+
+    _json_a, md_a = write_artifacts(record_a, out / "a")
+    _json_b, md_b = write_artifacts(record_b, out / "b")
+    files = {
+        "input.json": case,
+        "doc-a.json": doc_a,
+        "doc-b.json": doc_b,
+        "record-a.json": record_a,
+        "record-b.json": record_b,
+        "runs.json": {
+            "a": {
+                "responses": [json.loads(item) for item in agent_endpoint.contents[:3]],
+                "requests": requests_a,
+            },
+            "b": {
+                "responses": [json.loads(item) for item in agent_endpoint.contents[3:]],
+                "requests": requests_b,
+            },
+        },
+    }
+    for name, value in files.items():
+        (out / name).write_text(
+            json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+    recovery = run_plan(
+        compute_hard_facts(case),
+        meta(case),
+        build_registry(compute_hard_facts(case), meta(case)),
+        scripted(
+            [
+                tool_turn("flag_detail", flag_id="ZZZ"),
+                tool_turn("flag_detail", flag_id="CF001"),
+                agent_final_output(),
+            ]
+        ),
+    )
+    recovery_path = out / "recovery.json"
+    recovery_path.write_text(
+        json.dumps(
+            {
+                "failed_then_recovered": recovery["plan"]["failed_tool_count"] == 1,
+                "plan": recovery["plan"],
+                "selected": [item["flag_id"] for item in recovery["review"]["items"]],
+            },
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    manifest_files = {}
+    for path in sorted(out.rglob("*")):
+        if path.is_file() and path.name != "manifest.json":
+            manifest_files[path.relative_to(out).as_posix()] = sha256(
+                path.read_bytes()
+            ).hexdigest()
+    manifest = {
+        "task_id": "next40-01-statement-audit-fix-3b9bd2a-20261214",
+        "base_delivery": "3b9bd2a9ba1ccc44529f2a3ee74d11ecb04bf1e3",
+        "known_good_sha": "922166243674aef81e0e823697f81b06c2815653",
+        "input_sha256": doc_a["input_sha256"],
+        "same_input": doc_a["input_sha256"] == doc_b["input_sha256"],
+        "different_model_outputs": (
+            doc_a["model_run"]["output_sha256"] != doc_b["model_run"]["output_sha256"]
+        ),
+        "selected_a": [item["flag_id"] for item in doc_a["review"]["items"]],
+        "selected_b": [item["flag_id"] for item in doc_b["review"]["items"]],
+        "plan_a_sha256": doc_a["plan"]["plan_sha256"],
+        "plan_b_sha256": doc_b["plan"]["plan_sha256"],
+        "formal_object_ids": [record_a["id"], record_b["id"]],
+        "markdown_sha256": {
+            "a": sha256(md_a.read_bytes()).hexdigest(),
+            "b": sha256(md_b.read_bytes()).hexdigest(),
+        },
+        "recovery": {
+            "failed_tool_count": recovery["plan"]["failed_tool_count"],
+            "tool_call_count": recovery["plan"]["tool_call_count"],
+        },
+        "files": manifest_files,
+    }
+    (out / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    assert recovery["plan"]["failed_tool_count"] == 1
+    assert manifest["same_input"] is True
+    assert manifest["different_model_outputs"] is True
 
 
 def test_agent_web_pages_and_audit_flow(

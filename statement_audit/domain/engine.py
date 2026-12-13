@@ -26,6 +26,7 @@ from statement_audit.domain.plan import (
     run_plan,
     validate_explanations,
     validate_narrative,
+    validate_plan,
 )
 from statement_audit.domain.render import render_markdown
 from statement_audit.domain.store import (
@@ -126,6 +127,7 @@ def run_model_review(case: dict[str, Any]) -> dict[str, Any]:
         "artifact_kind": ARTIFACT_KIND,
         "model_task": MODEL_TASK,
         "input_sha256": canonical_digest(case),
+        "input_case": case,
         "source_refs": source_refs(case),
         "hard_facts": hard_facts,
         "model_run": result["model_run"],
@@ -201,6 +203,7 @@ def run_agent_review(case: dict[str, Any]) -> dict[str, Any]:
         "artifact_kind": ARTIFACT_KIND,
         "model_task": MODEL_TASK,
         "input_sha256": canonical_digest(case),
+        "input_case": case,
         "source_refs": meta["sources"],
         "hard_facts": hard_facts,
         "model_run": {
@@ -210,6 +213,7 @@ def run_agent_review(case: dict[str, Any]) -> dict[str, Any]:
             "host": (model_status().get("host") or "unknown"),
             "request_sha256": result.get("request_sha256", ""),
             "output_sha256": review["output_sha256"],
+            "plan_sha256": plan["plan_sha256"],
             "created_at": now_iso(),
             "temperature": 0,
             "step_count": plan["step_count"],
@@ -236,7 +240,9 @@ def confirm_document(document: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     required = (
         "case_id",
         "status",
+        "stage",
         "input_sha256",
+        "input_case",
         "source_refs",
         "hard_facts",
         "model_run",
@@ -245,11 +251,21 @@ def confirm_document(document: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     for key in required:
         if key not in document:
             raise ModelOutputError(f"复核文件缺少字段: {key}")
+    stage = document.get("stage")
+    _require(stage in {"base", "agent"}, "stage 必须是 base 或 agent")
     _require(document["status"] == "model_reviewed", "只能确认 model_reviewed 状态的结果")
     case_id = document["case_id"]
     _require(isinstance(case_id, str) and bool(case_id.strip()), "case_id 无效")
+    case = document["input_case"]
+    _require(isinstance(case, dict), "input_case 无效")
+    try:
+        validate_case(case)
+        recomputed = compute_hard_facts(case)
+    except (CaseValidationError, FactInputError) as exc:
+        raise ModelOutputError(f"input_case 无法复算: {exc}") from exc
     input_sha = document["input_sha256"]
     _require(isinstance(input_sha, str) and len(input_sha) == 64, "input_sha256 无效")
+    _require(canonical_digest(case) == input_sha, "input_sha256 与 input_case 不一致")
     hard_facts = document["hard_facts"]
     _require(isinstance(hard_facts, dict), "hard_facts 无效")
     _require(
@@ -257,32 +273,10 @@ def confirm_document(document: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         and len(hard_facts["hard_facts_sha256"]) == 64,
         "hard_facts_sha256 无效",
     )
-    normalized = validate_model_output(document["model_output"], hard_facts)
-    narrative = document.get("narrative")
-    plan = document.get("plan")
-    if document.get("stage") == "agent":
-        selected = [item["flag_id"] for item in normalized["items"]]
-        validate_explanations(document["model_output"], selected)
-        validate_narrative(document["model_output"], selected)
-        _require(isinstance(narrative, str) and bool(narrative.strip()), "narrative 无效")
-        _require(isinstance(plan, dict) and isinstance(plan.get("trace"), list), "plan 轨迹无效")
-        _require(len(plan["trace"]) > 0, "plan 轨迹为空")
-        tool_steps = [item for item in plan["trace"] if item.get("action") == "tool"]
-        _require(len(tool_steps) >= 1, "plan 轨迹缺少工具调用")
-        _require(
-            isinstance(plan.get("tool_call_count"), int) and plan["tool_call_count"] >= 1,
-            "plan 工具调用计数无效",
-        )
-    run = document["model_run"]
-    _require(isinstance(run, dict), "model_run 无效")
-    for key in ("run_id", "model", "host", "request_sha256", "output_sha256", "created_at"):
-        _require(key in run, f"model_run 缺少 {key}")
-    _require(
-        run["output_sha256"] == normalized["output_sha256"],
-        "模型输出在确认前被修改",
-    )
+    _require(recomputed == hard_facts, "确认前硬事实与 input_case 不一致")
     sources = document["source_refs"]
     _require(isinstance(sources, list) and bool(sources), "source_refs 无效")
+    _require(sources == source_refs(case), "source_refs 与 input_case 不一致")
     for index, source in enumerate(sources):
         _require(
             isinstance(source, dict)
@@ -291,20 +285,85 @@ def confirm_document(document: dict[str, Any]) -> tuple[dict[str, Any], bool]:
             f"source_refs[{index}] 无效",
         )
 
+    normalized = validate_model_output(document["model_output"], hard_facts)
+    run = document["model_run"]
+    _require(isinstance(run, dict), "model_run 无效")
+    for key in ("run_id", "model", "host", "request_sha256", "output_sha256", "created_at"):
+        _require(key in run, f"model_run 缺少 {key}")
+    _require(
+        run["output_sha256"] == normalized["output_sha256"],
+        "模型输出在确认前被修改",
+    )
+
+    narrative = ""
+    plan: dict[str, Any] = {}
+    if stage == "agent":
+        _require(isinstance(document.get("narrative"), str), "agent 复核缺少 narrative")
+        _require(isinstance(document.get("plan"), dict), "agent 复核缺少 plan")
+        selected = [item["flag_id"] for item in normalized["items"]]
+        _require(
+            set(document["model_output"]) == {
+                "action",
+                "summary",
+                "items",
+                "explanations",
+                "narrative",
+            },
+            "agent 模型输出字段不完整",
+        )
+        try:
+            validate_explanations(document["model_output"], selected, hard_facts)
+            derived_narrative = validate_narrative(
+                document["model_output"], selected, hard_facts
+            )
+        except PlanError as exc:
+            raise ModelOutputError(str(exc)) from exc
+        _require(
+            document["narrative"] == derived_narrative,
+            "narrative 与模型输出不一致，拒绝保存未经校验的正文",
+        )
+        plan = document["plan"]
+        registry = build_registry(hard_facts, _case_meta(case, hard_facts))
+        try:
+            validate_plan(plan, registry, selected, hard_facts)
+        except PlanError as exc:
+            raise ModelOutputError(str(exc)) from exc
+        _require(
+            run.get("plan_sha256") == plan["plan_sha256"],
+            "model_run.plan_sha256 与 plan 不一致",
+        )
+        _require(run.get("step_count") == plan["step_count"], "model_run.step_count 不一致")
+        _require(
+            run.get("tool_call_count") == plan["tool_call_count"],
+            "model_run.tool_call_count 不一致",
+        )
+        narrative = derived_narrative
+    else:
+        _require(
+            not document.get("plan") and not document.get("narrative"),
+            "base 复核不得携带 plan/narrative",
+        )
+        _require(
+            "narrative" not in document["model_output"]
+            and "explanations" not in document["model_output"],
+            "base 模型输出不得携带 agent 字段",
+        )
+
     final = {
-        "schema_version": "0.3" if document.get("stage") == "agent" else "0.2",
+        "schema_version": "0.3" if stage == "agent" else "0.2",
         "case_id": case_id.strip(),
         "status": "confirmed",
-        "stage": document.get("stage", "base"),
+        "stage": stage,
         "artifact_kind": ARTIFACT_KIND,
         "input_sha256": input_sha,
+        "input_case": case,
         "source_refs": sources,
         "hard_facts": hard_facts,
         "model_run": run,
         "model_output": document["model_output"],
         "review": normalized,
-        "narrative": narrative if isinstance(narrative, str) else "",
-        "plan": plan if isinstance(plan, dict) else {},
+        "narrative": narrative,
+        "plan": plan,
         "capabilities": document.get("capabilities", {}),
         "notice": (
             "本复核单由硬规则和运行时模型共同生成；金额、比率、阈值由规则复算，"

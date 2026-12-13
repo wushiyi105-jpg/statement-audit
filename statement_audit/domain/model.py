@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
 import urllib.error
@@ -158,12 +159,193 @@ def _strip_fence(text: str) -> str:
     return text
 
 
+ADVICE_WORDS = ("买入", "卖出", "增持", "减持", "目标价", "投资建议", "评级", "推荐")
+FINANCIAL_CONTEXT = (
+    "现金流",
+    "净利润",
+    "营业收入",
+    "营收",
+    "资产",
+    "负债",
+    "权益",
+    "毛利率",
+    "净利率",
+    "流动比率",
+    "资产负债率",
+    "应收账款",
+    "存货",
+    "金额",
+    "成本",
+    "费率",
+    "覆盖",
+    "增速",
+    "元",
+    "万元",
+    "亿元",
+    "%",
+    "％",
+    "倍",
+    "比率",
+    "率",
+)
+NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?")
+RATIO_UNITS = {"ratio", "%", "百分比"}
+MONEY_UNITS = {"CNY", "元", "人民币"}
+
+
+def _format_variants(value: float) -> set[str]:
+    variants = set()
+    for fmt in (".0f", ".1f", ".2f", ".3f", ".4f", ".6f"):
+        try:
+            variants.add(format(value, fmt))
+        except (TypeError, ValueError):
+            continue
+    return variants
+
+
+def _number_variants(value: Any, unit: Any = "") -> set[str]:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return set()
+    variants = _format_variants(number)
+    try:
+        raw = str(value)
+    except Exception:  # noqa: BLE001 - defensive variant generation
+        raw = ""
+    if raw:
+        variants.add(raw.strip())
+    unit_text = str(unit or "").strip()
+    if unit_text in RATIO_UNITS:
+        variants.update(_format_variants(number * 100))
+    if unit_text in MONEY_UNITS and abs(number) >= 10000:
+        variants.update(_format_variants(number / 10000))
+    if unit_text in MONEY_UNITS and abs(number) >= 100000000:
+        variants.update(_format_variants(number / 100000000))
+    return {item for item in variants if item not in {"", "nan", "inf", "-inf"}}
+
+
+def _tokens(text: Any) -> list[str]:
+    if not isinstance(text, str):
+        return []
+    return [match.group(0) for match in NUMBER_RE.finditer(text)]
+
+
+def _token_variants(token: str) -> set[str]:
+    try:
+        return _format_variants(float(token)) | {token}
+    except ValueError:
+        return {token}
+
+
+def _fact_numbers(hard_facts: dict[str, Any]) -> tuple[dict[str, set[str]], set[str]]:
+    """Return label -> accepted numbers plus the union used for generic claims."""
+    labels: dict[str, set[str]] = {}
+    union: set[str] = set()
+
+    def add(label: Any, value: Any, unit: Any = "") -> None:
+        text_label = str(label or "").strip()
+        if not text_label:
+            return
+        variants = _number_variants(value, unit)
+        if not variants:
+            return
+        labels.setdefault(text_label, set()).update(variants)
+        union.update(variants)
+
+    for evidence in hard_facts.get("evidence", []) or []:
+        if isinstance(evidence, dict):
+            add(evidence.get("label"), evidence.get("value"), evidence.get("unit"))
+
+    for candidate in hard_facts.get("candidates", []) or []:
+        if not isinstance(candidate, dict):
+            continue
+        metric = candidate.get("metric")
+        if not isinstance(metric, dict):
+            continue
+        name = metric.get("name")
+        add(name, metric.get("value"), metric.get("unit"))
+        for part in re.split(r"[/、,，\-—\s]+", str(name or "")):
+            if len(part.strip()) >= 2:
+                add(part, metric.get("value"), metric.get("unit"))
+        threshold_numbers = _tokens(metric.get("threshold"))
+        if name and threshold_numbers:
+            for token in threshold_numbers:
+                labels.setdefault(str(name).strip(), set()).update(_token_variants(token))
+                union.update(_token_variants(token))
+
+    for check in hard_facts.get("checks", []) or []:
+        if not isinstance(check, dict):
+            continue
+        for token in _tokens(check.get("observed")):
+            union.update(_token_variants(token))
+
+    return labels, union
+
+
+def _allowed_for_window(
+    window: str,
+    labels: dict[str, set[str]],
+    union: set[str],
+) -> set[str] | None:
+    matched = [label for label in labels if label in window]
+    if matched:
+        allowed: set[str] = set()
+        for label in matched:
+            allowed.update(labels[label])
+        return allowed
+    if any(term in window for term in FINANCIAL_CONTEXT):
+        return union
+    return None
+
+
+def _is_number_allowed(token: str, allowed: set[str]) -> bool:
+    if token in allowed:
+        return True
+    try:
+        value = float(token)
+    except ValueError:
+        return False
+    for item in allowed:
+        try:
+            if abs(value - float(item)) <= 0.0005:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def validate_text_guard(text: Any, field: str, hard_facts: dict[str, Any]) -> None:
+    """Reject advice wording and unsupported financial numbers in exported text."""
+    if not isinstance(text, str):
+        return
+    advice = [word for word in ADVICE_WORDS if word in text]
+    if advice:
+        raise ModelOutputError(f"{field} 含投资建议措辞: {','.join(advice)}")
+    labels, union = _fact_numbers(hard_facts)
+    for match in NUMBER_RE.finditer(text):
+        token = match.group(0)
+        try:
+            float(token)
+        except ValueError:
+            continue
+        if token.isdigit() and 1900 <= int(token) <= 2100:
+            continue
+        window = text[max(0, match.start() - 40): match.end() + 40]
+        allowed = _allowed_for_window(window, labels, union)
+        if allowed is None:
+            continue
+        if not _is_number_allowed(token, allowed):
+            raise ModelOutputError(f"{field} 含未经硬事实支持的数字: {token}")
+
+
 def validate_model_output(output: Any, hard_facts: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(output, dict):
         raise ModelOutputError("模型输出根必须是 JSON 对象")
     summary = output.get("summary")
     if not isinstance(summary, str) or not summary.strip() or len(summary) > 1000:
         raise ModelOutputError("summary 必须是非空字符串且不超过 1000 字")
+    validate_text_guard(summary, "summary", hard_facts)
     items = output.get("items")
     if not isinstance(items, list) or not (1 <= len(items) <= 20):
         raise ModelOutputError("items 必须是 1-20 项的数组")
@@ -191,6 +373,8 @@ def validate_model_output(output: Any, hard_facts: dict[str, Any]) -> dict[str, 
             raise ModelOutputError(f"{flag_id}.rationale 必须是非空字符串且不超过 800 字")
         if not isinstance(action, str) or not action.strip() or len(action) > 500:
             raise ModelOutputError(f"{flag_id}.action 必须是非空字符串且不超过 500 字")
+        validate_text_guard(rationale, f"{flag_id}.rationale", hard_facts)
+        validate_text_guard(action, f"{flag_id}.action", hard_facts)
         refs = item.get("evidence_refs")
         if not isinstance(refs, list) or not refs:
             raise ModelOutputError(f"{flag_id}.evidence_refs 必须是非空数组")
