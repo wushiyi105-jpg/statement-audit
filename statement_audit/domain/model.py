@@ -203,26 +203,26 @@ def _format_variants(value: float) -> set[str]:
     return variants
 
 
-def _number_variants(value: Any, unit: Any = "") -> set[str]:
+def _number_scales(value: Any, unit: Any = "") -> dict[str, set[str]]:
     try:
         number = float(value)
     except (TypeError, ValueError):
-        return set()
-    variants = _format_variants(number)
-    try:
-        raw = str(value)
-    except Exception:  # noqa: BLE001 - defensive variant generation
-        raw = ""
+        return {}
+    base = _format_variants(number)
+    raw = str(value or "").strip()
     if raw:
-        variants.add(raw.strip())
+        base.add(raw)
+    scales = {"raw": {item for item in base if item not in {"", "nan", "inf", "-inf"}}}
     unit_text = str(unit or "").strip()
     if unit_text in RATIO_UNITS:
-        variants.update(_format_variants(number * 100))
-    if unit_text in MONEY_UNITS and abs(number) >= 10000:
-        variants.update(_format_variants(number / 10000))
-    if unit_text in MONEY_UNITS and abs(number) >= 100000000:
-        variants.update(_format_variants(number / 100000000))
-    return {item for item in variants if item not in {"", "nan", "inf", "-inf"}}
+        scales["pct"] = _format_variants(number * 100)
+    if unit_text in MONEY_UNITS:
+        scales["wan"] = _format_variants(number / 10000)
+        scales["yi"] = _format_variants(number / 100000000)
+    return {
+        key: {item for item in values if item not in {"", "nan", "inf", "-inf"}}
+        for key, values in scales.items()
+    }
 
 
 def _tokens(text: Any) -> list[str]:
@@ -231,31 +231,59 @@ def _tokens(text: Any) -> list[str]:
     return [match.group(0) for match in NUMBER_RE.finditer(text)]
 
 
-def _token_variants(token: str) -> set[str]:
-    try:
-        return _format_variants(float(token)) | {token}
-    except ValueError:
-        return {token}
+def _unit_kind(unit: Any) -> str:
+    text = str(unit or "").strip()
+    if text in RATIO_UNITS or text in {"%", "％", "百分比", "倍"}:
+        return "ratio"
+    if text in MONEY_UNITS or text in {"金额", "人民币"}:
+        return "money"
+    return "other"
 
 
-def _fact_numbers(hard_facts: dict[str, Any]) -> tuple[dict[str, set[str]], set[str]]:
-    """Return label -> accepted numbers plus the union used for generic claims."""
-    labels: dict[str, set[str]] = {}
-    union: set[str] = set()
+def _metric_aliases(label: Any) -> set[str]:
+    text = str(label or "").strip()
+    aliases = {text}
+    if not text:
+        return aliases
+    aliases.add(text.replace(" ", ""))
+    if text == "经营现金流/净利润":
+        aliases.update(
+            {
+                "经营现金流覆盖",
+                "经营现金流覆盖率",
+                "现金流覆盖",
+                "现金流覆盖率",
+                "利润含金量",
+            }
+        )
+    if text == "应收增速-营收增速":
+        aliases.update({"应收增速差", "应收与营收增速差"})
+    if text == "存货增速-营收增速":
+        aliases.update({"存货增速差", "存货与营收增速差"})
+    return aliases
 
-    def add(label: Any, value: Any, unit: Any = "") -> None:
-        text_label = str(label or "").strip()
-        if not text_label:
+
+def _fact_atoms(hard_facts: dict[str, Any]) -> list[dict[str, Any]]:
+    """Build fact/threshold atoms without merging amount and ratio labels."""
+    atoms: list[dict[str, Any]] = []
+
+    def add(label: Any, value: Any, unit: Any, kind: str) -> None:
+        aliases = _metric_aliases(label)
+        variants = _number_scales(value, unit)
+        if not aliases or not variants:
             return
-        variants = _number_variants(value, unit)
-        if not variants:
-            return
-        labels.setdefault(text_label, set()).update(variants)
-        union.update(variants)
+        atoms.append(
+            {
+                "aliases": aliases,
+                "unit": _unit_kind(unit),
+                "kind": kind,
+                "numbers": variants,
+            }
+        )
 
     for evidence in hard_facts.get("evidence", []) or []:
         if isinstance(evidence, dict):
-            add(evidence.get("label"), evidence.get("value"), evidence.get("unit"))
+            add(evidence.get("label"), evidence.get("value"), evidence.get("unit"), "fact")
 
     for candidate in hard_facts.get("candidates", []) or []:
         if not isinstance(candidate, dict):
@@ -263,50 +291,123 @@ def _fact_numbers(hard_facts: dict[str, Any]) -> tuple[dict[str, set[str]], set[
         metric = candidate.get("metric")
         if not isinstance(metric, dict):
             continue
-        name = metric.get("name")
-        add(name, metric.get("value"), metric.get("unit"))
-        for part in re.split(r"[/、,，\-—\s]+", str(name or "")):
-            if len(part.strip()) >= 2:
-                add(part, metric.get("value"), metric.get("unit"))
-        threshold_numbers = _tokens(metric.get("threshold"))
-        if name and threshold_numbers:
-            for token in threshold_numbers:
-                labels.setdefault(str(name).strip(), set()).update(_token_variants(token))
-                union.update(_token_variants(token))
+        aliases = _metric_aliases(metric.get("name"))
+        unit = metric.get("unit")
+        add(metric.get("name"), metric.get("value"), unit, "fact")
+        for token in _tokens(metric.get("threshold")):
+            variants = _number_scales(token, unit)
+            if not aliases or not variants:
+                continue
+            atoms.append(
+                {
+                    "aliases": aliases,
+                    "unit": _unit_kind(unit),
+                    "kind": "threshold",
+                    "numbers": variants,
+                }
+            )
+    return atoms
 
-    for check in hard_facts.get("checks", []) or []:
-        if not isinstance(check, dict):
+
+def _explicit_unit(text: str, end: int) -> str:
+    suffix = text[end: end + 20].lstrip()
+    if suffix.startswith(("亿元", "亿")):
+        return "yi"
+    if suffix.startswith(("万元", "万")):
+        return "wan"
+    if suffix.startswith(("个百分点", "%", "％", "百分之", "bp", "基点", "倍")):
+        return "pct"
+    if suffix.startswith(("人民币", "CNY", "元")):
+        return "raw"
+    return ""
+
+
+def _threshold_context(text: str, start: int, end: int) -> bool:
+    prefix = text[max(0, start - 12): start]
+    suffix = text[end: end + 4]
+    markers = ("阈值", "上限", "下限", "低于", "高于", "超过", "小于", "大于", "<", ">", "≤", "≥")
+    if any(marker in prefix for marker in markers):
+        return True
+    return any(suffix.startswith(marker) for marker in ("以上", "以下", "以内"))
+
+
+def _is_operational_number(text: str, end: int) -> bool:
+    suffix = text[end: end + 10].lstrip()
+    return suffix.startswith(
+        (
+            "年",
+            "天",
+            "日",
+            "月",
+            "周",
+            "小时",
+            "分钟",
+            "秒",
+            "次",
+            "步",
+            "个交易日",
+            "交易日",
+            "季度",
+        )
+    )
+
+
+def _alias_gap(text: str, start: int, end: int, alias: str) -> int | None:
+    left = max(0, start - 40)
+    right = min(len(text), end + 40)
+    pos = text.find(alias, left, right)
+    best: int | None = None
+    while pos != -1:
+        alias_end = pos + len(alias)
+        if alias_end <= start:
+            gap = start - alias_end
+        elif pos >= end:
+            gap = pos - end
+        else:
+            gap = 0
+        best = gap if best is None else min(best, gap)
+        if best == 0:
+            break
+        pos = text.find(alias, pos + 1, right)
+    return best
+
+
+def _bound_atoms(
+    text: str,
+    start: int,
+    end: int,
+    atoms: list[dict[str, Any]],
+    include_threshold: bool,
+) -> list[dict[str, Any]]:
+    best_gap: int | None = None
+    chosen: list[dict[str, Any]] = []
+    for atom in atoms:
+        if atom["kind"] == "threshold" and not include_threshold:
             continue
-        for token in _tokens(check.get("observed")):
-            union.update(_token_variants(token))
-
-    return labels, union
-
-
-def _allowed_for_window(
-    window: str,
-    labels: dict[str, set[str]],
-    union: set[str],
-) -> set[str] | None:
-    matched = [label for label in labels if label in window]
-    if matched:
-        allowed: set[str] = set()
-        for label in matched:
-            allowed.update(labels[label])
-        return allowed
-    if any(term in window for term in FINANCIAL_CONTEXT):
-        return union
-    return None
+        gaps = [
+            gap
+            for alias in atom["aliases"]
+            if (gap := _alias_gap(text, start, end, alias)) is not None
+        ]
+        if not gaps:
+            continue
+        gap = min(gaps)
+        if best_gap is None or gap < best_gap:
+            best_gap = gap
+            chosen = [atom]
+        elif gap == best_gap:
+            chosen.append(atom)
+    return chosen
 
 
-def _is_number_allowed(token: str, allowed: set[str]) -> bool:
-    if token in allowed:
+def _is_number_allowed(token: str, numbers: set[str]) -> bool:
+    if token in numbers:
         return True
     try:
         value = float(token)
     except ValueError:
         return False
-    for item in allowed:
+    for item in numbers:
         try:
             if abs(value - float(item)) <= 0.0005:
                 return True
@@ -316,13 +417,13 @@ def _is_number_allowed(token: str, allowed: set[str]) -> bool:
 
 
 def validate_text_guard(text: Any, field: str, hard_facts: dict[str, Any]) -> None:
-    """Reject advice wording and unsupported financial numbers in exported text."""
+    """Reject advice wording and numbers not bound to the nearest fact atom."""
     if not isinstance(text, str):
         return
     advice = [word for word in ADVICE_WORDS if word in text]
     if advice:
         raise ModelOutputError(f"{field} 含投资建议措辞: {','.join(advice)}")
-    labels, union = _fact_numbers(hard_facts)
+    atoms = _fact_atoms(hard_facts)
     for match in NUMBER_RE.finditer(text):
         token = match.group(0)
         try:
@@ -331,10 +432,32 @@ def validate_text_guard(text: Any, field: str, hard_facts: dict[str, Any]) -> No
             continue
         if token.isdigit() and 1900 <= int(token) <= 2100:
             continue
-        window = text[max(0, match.start() - 40): match.end() + 40]
-        allowed = _allowed_for_window(window, labels, union)
-        if allowed is None:
+        if _is_operational_number(text, match.end()):
             continue
+        window = text[max(0, match.start() - 40): match.end() + 40]
+        unit = _explicit_unit(text, match.end())
+        threshold_context = _threshold_context(text, match.start(), match.end())
+        chosen = _bound_atoms(text, match.start(), match.end(), atoms, threshold_context)
+        if unit:
+            chosen = [atom for atom in chosen if unit in atom["numbers"]]
+        if not chosen:
+            if any(term in window for term in FINANCIAL_CONTEXT):
+                if not unit:
+                    raise ModelOutputError(f"{field} 的数字缺少金额或比率单位: {token}")
+                chosen = [
+                    atom
+                    for atom in atoms
+                    if atom["kind"] == "fact" and unit in atom["numbers"]
+                ]
+                if not chosen:
+                    raise ModelOutputError(
+                        f"{field} 的数字未绑定到指标、单位或阈值: {token}"
+                    )
+            else:
+                continue
+        allowed = set().union(
+            *(atom["numbers"].get(unit or "raw", set()) for atom in chosen)
+        )
         if not _is_number_allowed(token, allowed):
             raise ModelOutputError(f"{field} 含未经硬事实支持的数字: {token}")
 

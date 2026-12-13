@@ -23,7 +23,12 @@ from statement_audit.domain.engine import (
     run_agent_review,
     write_artifacts,
 )
-from statement_audit.domain.model import ModelConfigError, ModelOutputError, ModelTransportError
+from statement_audit.domain.model import (
+    ModelConfigError,
+    ModelOutputError,
+    ModelTransportError,
+    validate_text_guard,
+)
 from statement_audit.domain.plan import (
     PlanError,
     PlanStepLimitError,
@@ -72,6 +77,21 @@ def json_digest(value: Any) -> str:
     return sha256(
         json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
+
+
+def sync_plan_meta(
+    document: dict[str, Any], trace: list[dict[str, Any]], tool_calls: int, failed: int
+) -> None:
+    plan = document["plan"]
+    plan["trace"] = trace
+    plan["step_count"] = len(trace)
+    plan["tool_call_count"] = tool_calls
+    plan["failed_tool_count"] = failed
+    plan["plan_sha256"] = json_digest(trace)
+    run = document["model_run"]
+    run["plan_sha256"] = plan["plan_sha256"]
+    run["step_count"] = plan["step_count"]
+    run["tool_call_count"] = plan["tool_call_count"]
 
 
 def test_plan_runs_tools_then_final() -> None:
@@ -240,6 +260,105 @@ def test_confirm_rejects_unsupported_financial_number(
     tampered = copy.deepcopy(document)
     tampered["model_output"]["summary"] = "经营现金流覆盖率为 0.55，需要核实。"
     with pytest.raises(ModelOutputError, match="0.55"):
+        confirm_document(tampered)
+    assert get_record(document["case_id"]) is None
+
+
+def test_text_guard_binds_metric_unit_and_operation_days() -> None:
+    facts = compute_hard_facts(sample())
+    validate_text_guard(
+        "经营现金流为36000元，净利润为6万元；经营现金流覆盖率为60%，低于阈值0.80。",
+        "summary",
+        facts,
+    )
+    validate_text_guard("近3年，5个工具，按步骤核对。", "narrative", facts)
+    with pytest.raises(ModelOutputError, match="3.6"):
+        validate_text_guard("经营现金流为3.6元。", "summary", facts)
+    with pytest.raises(ModelOutputError, match="0.65"):
+        validate_text_guard("资产负债率为0.65。", "summary", facts)
+
+
+def test_confirm_rejects_ratio_number_as_cash_amount(
+    agent_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
+    document = run_agent_review(sample())
+    tampered = copy.deepcopy(document)
+    tampered["model_output"]["summary"] = "经营现金流为 60 元，需要核实。"
+    with pytest.raises(ModelOutputError, match="60"):
+        confirm_document(tampered)
+    assert get_record(document["case_id"]) is None
+
+
+def test_confirm_rejects_final_only_plan_with_synced_metadata(
+    agent_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
+    document = run_agent_review(sample())
+    tampered = copy.deepcopy(document)
+    final = copy.deepcopy(tampered["plan"]["trace"][-1])
+    final["step"] = 1
+    sync_plan_meta(tampered, [final], 0, 0)
+    with pytest.raises(ModelOutputError, match="final 之前"):
+        confirm_document(tampered)
+    assert get_record(document["case_id"]) is None
+
+
+def test_confirm_rejects_all_failed_tool_plan_with_synced_metadata(
+    agent_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
+    document = run_agent_review(sample())
+    tampered = copy.deepcopy(document)
+    facts = compute_hard_facts(sample())
+    registry = build_registry(facts, meta(sample()))
+    failed = registry.call("flag_detail", {"flag_id": "ZZZ"}).as_dict()
+    failed_step = copy.deepcopy(tampered["plan"]["trace"][0])
+    failed_step.update(
+        {
+            "step": 1,
+            "tool": "flag_detail",
+            "args": {"flag_id": "ZZZ"},
+            "reason": "先查错误编号",
+            "ok": False,
+            "observation": failed,
+            "observation_sha256": json_digest(failed),
+        }
+    )
+    final = copy.deepcopy(tampered["plan"]["trace"][-1])
+    final["step"] = 2
+    sync_plan_meta(tampered, [failed_step, final], 1, 1)
+    with pytest.raises(ModelOutputError, match="至少包含一次重放成功"):
+        confirm_document(tampered)
+    assert get_record(document["case_id"]) is None
+
+
+def test_confirm_rejects_actual_six_step_plan_with_synced_metadata(
+    agent_endpoint: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STATEMENT_AUDIT_DB", str(tmp_path / "reviews.db"))
+    document = run_agent_review(sample())
+    tampered = copy.deepcopy(document)
+    facts = compute_hard_facts(sample())
+    registry = build_registry(facts, meta(sample()))
+    observation = registry.call("case_profile", {}).as_dict()
+    steps = [
+        {
+            "step": index,
+            "action": "tool",
+            "tool": "case_profile",
+            "args": {},
+            "reason": "补充核对",
+            "ok": True,
+            "observation": observation,
+            "observation_sha256": json_digest(observation),
+        }
+        for index in range(1, 6)
+    ]
+    final = copy.deepcopy(tampered["plan"]["trace"][-1])
+    final["step"] = 6
+    sync_plan_meta(tampered, [*steps, final], 5, 0)
+    with pytest.raises(ModelOutputError, match="实际步数超过"):
         confirm_document(tampered)
     assert get_record(document["case_id"]) is None
 
