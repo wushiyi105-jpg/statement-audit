@@ -189,7 +189,9 @@ FINANCIAL_CONTEXT = (
     "率",
 )
 NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?")
-RATIO_UNITS = {"ratio", "%", "百分比"}
+RATIO_UNITS = {"ratio", "%", "％", "百分比", "个百分点", "倍", "bp", "基点"}
+PCT_UNITS = {"ratio", "%", "％", "百分比", "个百分点"}
+BP_UNITS = {"bp", "基点"}
 MONEY_UNITS = {"CNY", "元", "人民币"}
 
 
@@ -214,8 +216,13 @@ def _number_scales(value: Any, unit: Any = "") -> dict[str, set[str]]:
         base.add(raw)
     scales = {"raw": {item for item in base if item not in {"", "nan", "inf", "-inf"}}}
     unit_text = str(unit or "").strip()
-    if unit_text in RATIO_UNITS:
+    if unit_text in PCT_UNITS:
         scales["pct"] = _format_variants(number * 100)
+    if unit_text in BP_UNITS:
+        scales["bp"] = _format_variants(number * 10000)
+    if unit_text == "倍":
+        # A multiple is the raw ratio (0.6 倍 == 0.6), not a percentage.
+        scales["raw"] = _format_variants(number)
     if unit_text in MONEY_UNITS:
         scales["wan"] = _format_variants(number / 10000)
         scales["yi"] = _format_variants(number / 100000000)
@@ -233,7 +240,7 @@ def _tokens(text: Any) -> list[str]:
 
 def _unit_kind(unit: Any) -> str:
     text = str(unit or "").strip()
-    if text in RATIO_UNITS or text in {"%", "％", "百分比", "倍"}:
+    if text in RATIO_UNITS:
         return "ratio"
     if text in MONEY_UNITS or text in {"金额", "人民币"}:
         return "money"
@@ -309,17 +316,27 @@ def _fact_atoms(hard_facts: dict[str, Any]) -> list[dict[str, Any]]:
     return atoms
 
 
-def _explicit_unit(text: str, end: int) -> str:
+def _explicit_unit(text: str, end: int) -> tuple[str, str] | None:
+    """Return (unit kind, scale key) for the suffix after a number.
+
+    Money and ratio must not share a scale key: ``元`` is money/raw while ``倍``
+    is ratio/raw, and ``%`` is ratio/pct.  The caller binds both the atom's unit
+    kind and the scale key before allowing the number.
+    """
     suffix = text[end: end + 20].lstrip()
     if suffix.startswith(("亿元", "亿")):
-        return "yi"
+        return "money", "yi"
     if suffix.startswith(("万元", "万")):
-        return "wan"
-    if suffix.startswith(("个百分点", "%", "％", "百分之", "bp", "基点", "倍")):
-        return "pct"
+        return "money", "wan"
     if suffix.startswith(("人民币", "CNY", "元")):
-        return "raw"
-    return ""
+        return "money", "raw"
+    if suffix.startswith(("个百分点", "%", "％", "百分之")):
+        return "ratio", "pct"
+    if suffix.startswith(("bp", "基点")):
+        return "ratio", "bp"
+    if suffix.startswith("倍"):
+        return "ratio", "raw"
+    return None
 
 
 def _threshold_context(text: str, start: int, end: int) -> bool:
@@ -435,19 +452,27 @@ def validate_text_guard(text: Any, field: str, hard_facts: dict[str, Any]) -> No
         if _is_operational_number(text, match.end()):
             continue
         window = text[max(0, match.start() - 40): match.end() + 40]
-        unit = _explicit_unit(text, match.end())
+        explicit = _explicit_unit(text, match.end())
         threshold_context = _threshold_context(text, match.start(), match.end())
         chosen = _bound_atoms(text, match.start(), match.end(), atoms, threshold_context)
-        if unit:
-            chosen = [atom for atom in chosen if unit in atom["numbers"]]
+        if explicit is not None:
+            unit_kind, scale_key = explicit
+            chosen = [
+                atom
+                for atom in chosen
+                if atom["unit"] == unit_kind and scale_key in atom["numbers"]
+            ]
         if not chosen:
             if any(term in window for term in FINANCIAL_CONTEXT):
-                if not unit:
+                if explicit is None:
                     raise ModelOutputError(f"{field} 的数字缺少金额或比率单位: {token}")
+                unit_kind, scale_key = explicit
                 chosen = [
                     atom
                     for atom in atoms
-                    if atom["kind"] == "fact" and unit in atom["numbers"]
+                    if atom["kind"] == "fact"
+                    and atom["unit"] == unit_kind
+                    and scale_key in atom["numbers"]
                 ]
                 if not chosen:
                     raise ModelOutputError(
@@ -455,8 +480,9 @@ def validate_text_guard(text: Any, field: str, hard_facts: dict[str, Any]) -> No
                     )
             else:
                 continue
+        scale_key = explicit[1] if explicit is not None else "raw"
         allowed = set().union(
-            *(atom["numbers"].get(unit or "raw", set()) for atom in chosen)
+            *(atom["numbers"].get(scale_key, set()) for atom in chosen)
         )
         if not _is_number_allowed(token, allowed):
             raise ModelOutputError(f"{field} 含未经硬事实支持的数字: {token}")

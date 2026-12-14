@@ -267,13 +267,20 @@ def test_confirm_rejects_unsupported_financial_number(
 def test_text_guard_binds_metric_unit_and_operation_days() -> None:
     facts = compute_hard_facts(sample())
     validate_text_guard(
-        "经营现金流为36000元，净利润为6万元；经营现金流覆盖率为60%，低于阈值0.80。",
+        "经营现金流为36000元，净利润为6万元；经营现金流覆盖率为0.6倍/60%。",
         "summary",
         facts,
     )
+    validate_text_guard("毛利率为31%。", "summary", facts)
     validate_text_guard("近3年，5个工具，按步骤核对。", "narrative", facts)
     with pytest.raises(ModelOutputError, match="3.6"):
         validate_text_guard("经营现金流为3.6元。", "summary", facts)
+    with pytest.raises(ModelOutputError, match="0.72"):
+        # A ratio atom must not authorize the number as a money amount.
+        validate_text_guard("资产负债率为0.72元。", "summary", facts)
+    with pytest.raises(ModelOutputError, match="6000000"):
+        # A money atom must not authorize the number as a percentage.
+        validate_text_guard("经营现金流为6000000%。", "summary", facts)
     with pytest.raises(ModelOutputError, match="0.65"):
         validate_text_guard("资产负债率为0.65。", "summary", facts)
 
