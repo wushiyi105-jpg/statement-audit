@@ -108,6 +108,14 @@ def test_plan_runs_tools_then_final() -> None:
     assert result["plan"]["trace"][0]["observation"]["ok"] is True
 
 
+def test_case_profile_reports_source_count() -> None:
+    case = sample()
+    registry = build_registry(compute_hard_facts(case), meta(case))
+    observation = registry.call("case_profile", {}).as_dict()
+    assert observation["ok"] is True
+    assert observation["data"]["source_count"] == len(case["sources"])
+
+
 def test_plan_recovers_from_unknown_flag() -> None:
     case = sample()
     facts = compute_hard_facts(case)

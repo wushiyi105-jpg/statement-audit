@@ -174,7 +174,7 @@ def build_registry(hard_facts: dict[str, Any], case_meta: dict[str, Any]) -> Too
             "title": case_meta.get("title", ""),
             "reporting_period": period,
             "currency": currency,
-            "source_count": len(hard_facts.get("source_refs", [])),
+            "source_count": len(case_meta.get("sources", [])),
             "missing_meta": missing,
             "candidate_flags": [item["flag_id"] for item in hard_facts["candidates"]],
             "checks": [item["code"] for item in hard_facts["checks"]],
